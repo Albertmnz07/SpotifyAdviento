@@ -1,0 +1,1654 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PROTOTYPE — Multi-Month Calendar Grid (Spotify Advent)</title>
+    <!--
+      THROWAWAY UI PROTOTYPE (Ticket #11: Prototype multi-month calendar grid)
+      Plan: Three structurally different variants of the Spotify Advent Calendar grid
+      (Visitor view + Creator editor), switchable via ?variant=A|B|C and the floating bottom bar.
+        - Variant A: Split Month Calendars (Mon–Sun grid per month) + in-place playing expansion + right drawer editor
+        - Variant B: Continuous Advent Grid (no weekday padding, month boundary markers) + top Spotlight player + modal editor
+        - Variant C: Continuous Week-Strips (Mon–Sun weeks flowing across month seam) + inline row expansion for playback & editing
+    -->
+    <style>
+      :root {
+        --bg: #0e1116;
+        --surface: #161b22;
+        --surface-2: #1f2630;
+        --surface-3: #28313e;
+        --border: #2e3847;
+        --border-strong: #445268;
+        --text: #f0f4f8;
+        --muted: #93a1b5;
+        --accent: #1db954;
+        --accent-dim: rgba(29, 185, 84, 0.16);
+        --accent-glow: rgba(29, 185, 84, 0.35);
+        --amber: #f59e0b;
+        --amber-dim: rgba(245, 158, 11, 0.15);
+        --danger: #ef4444;
+        --danger-dim: rgba(239, 68, 68, 0.15);
+        --month-a: rgba(99, 102, 241, 0.08);
+        --month-b: rgba(20, 184, 166, 0.09);
+        --radius: 12px;
+        --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--font);
+        background: var(--bg);
+        color: var(--text);
+        min-height: 100vh;
+        padding-bottom: 120px;
+      }
+
+      button {
+        font-family: inherit;
+        cursor: pointer;
+        color: inherit;
+      }
+
+      /* ========== PROTOTYPE TOP CONTROL BAR (NOT PART OF PRODUCT UI) ========== */
+      .proto-controls {
+        background: #1b1526;
+        border-bottom: 1px solid #3c2a5e;
+        padding: 10px 20px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+        font-size: 13px;
+      }
+      .proto-badge {
+        background: #7c3aed;
+        color: #fff;
+        font-weight: 700;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        padding: 3px 8px;
+        border-radius: 999px;
+        text-transform: uppercase;
+      }
+      .proto-group {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .proto-group label {
+        color: #c4b5fd;
+        font-weight: 600;
+      }
+      .segmented {
+        display: inline-flex;
+        background: #120d1a;
+        border: 1px solid #3c2a5e;
+        border-radius: 8px;
+        padding: 2px;
+      }
+      .segmented button {
+        border: none;
+        background: transparent;
+        color: #c4b5fd;
+        padding: 5px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .segmented button.active {
+        background: #7c3aed;
+        color: #fff;
+      }
+      .proto-select {
+        background: #120d1a;
+        color: #ede9fe;
+        border: 1px solid #3c2a5e;
+        border-radius: 8px;
+        padding: 5px 10px;
+        font-size: 12px;
+      }
+      .proto-btn {
+        background: #2b2042;
+        border: 1px solid #4c3678;
+        color: #ede9fe;
+        padding: 5px 10px;
+        border-radius: 8px;
+        font-size: 12px;
+      }
+      .proto-btn:hover {
+        background: #3a2b59;
+      }
+      .proto-state-line {
+        margin-left: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px;
+        color: #a78bfa;
+        background: #120d1a;
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid #31234d;
+      }
+
+      /* ========== SHARED APP SHELL ========== */
+      .app-shell {
+        max-width: 1140px;
+        margin: 0 auto;
+        padding: 28px 20px 40px;
+      }
+
+      .cal-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 24px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .cal-title {
+        margin: 0;
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      .cal-subtitle {
+        margin: 6px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        color: var(--muted);
+      }
+      .pill.green {
+        background: var(--accent-dim);
+        border-color: rgba(29, 185, 84, 0.4);
+        color: #6ee7b7;
+      }
+      .pill.amber {
+        background: var(--amber-dim);
+        border-color: rgba(245, 158, 11, 0.4);
+        color: #fcd34d;
+      }
+
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 18px;
+      }
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+      .dot.locked {
+        background: #3b4657;
+      }
+      .dot.available {
+        background: var(--amber);
+        box-shadow: 0 0 0 2px var(--amber-dim);
+      }
+      .dot.discovered {
+        background: #60a5fa;
+      }
+      .dot.playing {
+        background: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-glow);
+      }
+
+      /* ========== CALENDAR DAY COMMON VISUAL STATES ========== */
+      .day-tile {
+        position: relative;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--surface);
+        padding: 10px;
+        min-height: 112px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        text-align: left;
+        transition:
+          transform 0.18s ease,
+          border-color 0.18s ease,
+          box-shadow 0.18s ease,
+          background 0.18s ease;
+        overflow: hidden;
+      }
+      .day-tile:hover:not(.state-locked):not(.out-of-range) {
+        border-color: var(--border-strong);
+        transform: translateY(-2px);
+      }
+
+      .day-tile.out-of-range {
+        background: transparent;
+        border: 1px dashed rgba(46, 56, 71, 0.45);
+        opacity: 0.28;
+        cursor: default;
+        pointer-events: none;
+      }
+
+      /* Visitor states */
+      .day-tile.state-locked {
+        background: #12161c;
+        border-color: #232b36;
+        color: #627084;
+        cursor: not-allowed;
+      }
+      .day-tile.state-available {
+        background: linear-gradient(145deg, #211f16 0%, #171b22 100%);
+        border: 1px solid rgba(245, 158, 11, 0.55);
+        box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.15) inset;
+      }
+      .day-tile.state-available:hover {
+        border-color: var(--amber);
+        box-shadow: 0 4px 18px rgba(245, 158, 11, 0.18);
+      }
+      .day-tile.state-discovered {
+        background: var(--surface-2);
+        border-color: #36455a;
+      }
+      .day-tile.state-playing {
+        background: linear-gradient(145deg, #132a1c 0%, #16221b 100%);
+        border: 2px solid var(--accent);
+        box-shadow:
+          0 0 0 3px var(--accent-dim),
+          0 10px 26px rgba(0, 0, 0, 0.45);
+      }
+      .day-tile.state-unavailable {
+        border-color: rgba(239, 68, 68, 0.45);
+        background: linear-gradient(145deg, #241719 0%, #171b22 100%);
+      }
+
+      /* Creator states */
+      .day-tile.creator-empty {
+        border: 1.5px dashed #3d4b60;
+        background: #131820;
+      }
+      .day-tile.creator-assigned {
+        background: var(--surface-2);
+        border-color: #3b5245;
+      }
+      .day-tile.creator-selected {
+        border: 2px solid #818cf8;
+        box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.22);
+      }
+      .day-tile.creator-duplicate {
+        border-color: var(--amber);
+      }
+
+      .day-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        width: 100%;
+      }
+      .day-num {
+        font-size: 18px;
+        font-weight: 800;
+        line-height: 1;
+      }
+      .day-month-tag {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 2px 6px;
+        border-radius: 5px;
+        background: rgba(255, 255, 255, 0.07);
+        color: var(--muted);
+      }
+      .day-month-tag.month-start {
+        background: #312e81;
+        color: #c7d2fe;
+      }
+      .today-badge {
+        font-size: 9px;
+        font-weight: 800;
+        text-transform: uppercase;
+        padding: 2px 5px;
+        border-radius: 4px;
+        background: var(--amber);
+        color: #111;
+      }
+
+      .track-mini {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .cover-art {
+        width: 38px;
+        height: 38px;
+        border-radius: 6px;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        font-size: 16px;
+        font-weight: 800;
+        color: rgba(255, 255, 255, 0.92);
+      }
+      .track-meta {
+        min-width: 0;
+        flex: 1;
+      }
+      .track-title {
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .track-artist {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .status-footer {
+        margin-top: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .open-spotify-link {
+        color: #6ee7b7;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 11px;
+      }
+      .open-spotify-link:hover {
+        text-decoration: underline;
+      }
+
+      /* Animated equalizer bars for playing state */
+      .eq {
+        display: inline-flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 12px;
+      }
+      .eq span {
+        width: 3px;
+        background: var(--accent);
+        border-radius: 2px;
+        animation: eq-bounce 0.8s infinite ease-in-out alternate;
+      }
+      .eq span:nth-child(2) {
+        animation-delay: 0.2s;
+      }
+      .eq span:nth-child(3) {
+        animation-delay: 0.4s;
+      }
+      @keyframes eq-bounce {
+        from {
+          height: 3px;
+        }
+        to {
+          height: 12px;
+        }
+      }
+
+      /* Mock Spotify Embed */
+      .mock-embed {
+        background: #121212;
+        border: 1px solid #2a2a2a;
+        border-radius: 12px;
+        padding: 10px 14px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .mock-embed .play-circle {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: var(--accent);
+        color: #000;
+        border: none;
+        font-weight: 900;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+      }
+      .mock-embed .embed-info {
+        flex: 1;
+        min-width: 0;
+      }
+      .mock-embed .embed-bar {
+        height: 4px;
+        background: #333;
+        border-radius: 99px;
+        margin-top: 6px;
+        overflow: hidden;
+      }
+      .mock-embed .embed-bar > div {
+        width: 42%;
+        height: 100%;
+        background: var(--accent);
+      }
+      .mock-embed .embed-actions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .btn-sm {
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .btn-sm:hover {
+        background: #344052;
+      }
+      .btn-primary {
+        background: var(--accent);
+        border: 1px solid var(--accent);
+        color: #06210f;
+        border-radius: 8px;
+        padding: 7px 14px;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .btn-primary:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
+      /* ========== VARIANT A: SPLIT MONTH CALENDARS ========== */
+      .va-layout {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+      .va-layout.with-drawer {
+        grid-template-columns: 1fr 320px;
+        align-items: start;
+      }
+      @media (max-width: 900px) {
+        .va-layout.with-drawer {
+          grid-template-columns: 1fr;
+        }
+      }
+      .va-month-block {
+        background: rgba(255, 255, 255, 0.02);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 16px;
+        margin-bottom: 20px;
+      }
+      .va-month-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin: 0 0 12px;
+      }
+      .va-month-heading h2 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .va-weekdays {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--muted);
+        text-align: center;
+      }
+      .va-grid {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 8px;
+      }
+      /* In-place enlargement for playing Calendar Day in Variant A */
+      .va-grid .day-tile.state-playing {
+        transform: scale(1.06);
+        z-index: 5;
+      }
+      .va-drawer {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 16px;
+        position: sticky;
+        top: 20px;
+      }
+      .va-bottom-player {
+        position: sticky;
+        bottom: 66px;
+        z-index: 20;
+        margin-top: 16px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+      }
+
+      /* ========== VARIANT B: CONTINUOUS ADVENT GRID + SPOTLIGHT STAGE ========== */
+      .vb-stage {
+        background: linear-gradient(135deg, #15251c 0%, #141a24 100%);
+        border: 1px solid rgba(29, 185, 84, 0.45);
+        border-radius: 16px;
+        padding: 18px;
+        margin-bottom: 22px;
+        display: grid;
+        grid-template-columns: 76px 1fr;
+        gap: 16px;
+        align-items: center;
+      }
+      .vb-stage.empty {
+        background: var(--surface);
+        border-color: var(--border);
+        grid-template-columns: 1fr;
+        text-align: center;
+        color: var(--muted);
+        padding: 20px;
+      }
+      .vb-stage-cover {
+        width: 76px;
+        height: 76px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        font-size: 28px;
+        font-weight: 800;
+      }
+      .vb-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+        gap: 12px;
+      }
+      .vb-month-divider {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 8px 0 2px;
+        color: #c7d2fe;
+        font-size: 13px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .vb-month-divider::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: linear-gradient(90deg, #4338ca, transparent);
+      }
+      .vb-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.65);
+        display: grid;
+        place-items: center;
+        z-index: 60;
+        padding: 16px;
+      }
+      .vb-modal {
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 16px;
+        padding: 20px;
+        width: 100%;
+        max-width: 440px;
+      }
+
+      /* ========== VARIANT C: CONTINUOUS WEEK-STRIPS WITH INLINE ROW DRAWER ========== */
+      .vc-header-row {
+        display: grid;
+        grid-template-columns: 64px repeat(7, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 8px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--muted);
+        text-align: center;
+      }
+      .vc-week-wrap {
+        margin-bottom: 8px;
+      }
+      .vc-week-row {
+        display: grid;
+        grid-template-columns: 64px repeat(7, minmax(0, 1fr));
+        gap: 8px;
+        align-items: stretch;
+      }
+      .vc-gutter {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        font-size: 11px;
+        font-weight: 800;
+        color: var(--muted);
+        text-transform: uppercase;
+        padding: 6px 4px;
+        text-align: center;
+        line-height: 1.3;
+      }
+      .vc-gutter.cross-month {
+        background: linear-gradient(180deg, rgba(99, 102, 241, 0.2), rgba(20, 184, 166, 0.2));
+        border-color: #4f46e5;
+        color: #e0e7ff;
+      }
+      .vc-tile-month-a {
+        box-shadow: inset 0 3px 0 #6366f1;
+      }
+      .vc-tile-month-b {
+        box-shadow: inset 0 3px 0 #14b8a6;
+      }
+      .vc-month-seam-left {
+        border-left: 3px solid #14b8a6 !important;
+      }
+      .vc-inline-drawer {
+        margin: 8px 0 12px 72px;
+        background: #131c24;
+        border: 1px solid var(--accent);
+        border-radius: 14px;
+        padding: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .vc-inline-drawer.editor {
+        border-color: #818cf8;
+      }
+
+      /* ========== CREATOR TRACK PICKER (SHARED HELPER UI) ========== */
+      .track-option {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        padding: 8px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        margin-bottom: 8px;
+        text-align: left;
+      }
+      .track-option:hover {
+        border-color: var(--accent);
+      }
+
+      /* ========== FLOATING VARIANT SWITCHER (REQUIRED BY PROTOTYPE SKILL) ========== */
+      .proto-switcher {
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 100;
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        background: #0b0d12;
+        color: #fff;
+        border: 1px solid #4c1d95;
+        box-shadow:
+          0 10px 30px rgba(0, 0, 0, 0.7),
+          0 0 0 2px rgba(124, 58, 237, 0.25);
+        border-radius: 999px;
+        padding: 6px 10px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .proto-switcher button {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        border: 1px solid #3b2d59;
+        background: #1d1530;
+        color: #ede9fe;
+        font-size: 14px;
+        display: grid;
+        place-items: center;
+      }
+      .proto-switcher button:hover {
+        background: #7c3aed;
+        color: #fff;
+      }
+      .proto-switcher .variant-label {
+        min-width: 240px;
+        text-align: center;
+        white-space: nowrap;
+      }
+      .proto-switcher .kbd-hint {
+        font-size: 11px;
+        color: #a78bfa;
+        margin-left: 4px;
+      }
+
+      .toast {
+        position: fixed;
+        top: 64px;
+        right: 20px;
+        background: #1f2937;
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+        padding: 10px 14px;
+        border-radius: 10px;
+        font-size: 13px;
+        z-index: 90;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s ease;
+      }
+      .toast.show {
+        opacity: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Prototype-only controls (not part of product UI) -->
+    <div class="proto-controls">
+      <span class="proto-badge">Prototype #11</span>
+
+      <div class="proto-group">
+        <label>Mode:</label>
+        <div class="segmented" id="modeToggle">
+          <button data-mode="visitor" class="active">Visitor View</button>
+          <button data-mode="creator">Creator Editor</button>
+        </div>
+      </div>
+
+      <div class="proto-group">
+        <label for="presetSelect">Date Range:</label>
+        <select id="presetSelect" class="proto-select">
+          <option value="cross-month">Cross-month (28d: Nov 20 – Dec 17)</option>
+          <option value="cross-year">Cross-year (24d: Dec 18 – Jan 10)</option>
+          <option value="single-month">Single month (24d: Dec 1 – Dec 24)</option>
+          <option value="short-cross">Short cross-month (5d: May 29 – Jun 2)</option>
+          <option value="max-31">Max 31 days (Jan 15 – Feb 14)</option>
+        </select>
+      </div>
+
+      <button class="proto-btn" id="resetBtn">Reset states</button>
+      <div class="proto-state-line" id="stateReadout"></div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <!-- Main product prototype surface -->
+    <main class="app-shell" id="app"></main>
+
+    <!-- Floating Variant Switcher -->
+    <nav class="proto-switcher" aria-label="Prototype variant switcher">
+      <button id="prevVariant" title="Previous variant (←)">←</button>
+      <span class="variant-label" id="variantLabel"></span>
+      <button id="nextVariant" title="Next variant (→)">→</button>
+    </nav>
+
+    <script>
+      // =========================================================================
+      // MOCK DATA & PRESETS (in-memory only, no persistence)
+      // =========================================================================
+      const VARIANTS = [
+        { key: "A", name: "Split Month Calendars" },
+        { key: "B", name: "Continuous Advent Grid" },
+        { key: "C", name: "Week-Strips Timeline" },
+      ];
+
+      const PRESETS = {
+        "cross-month": {
+          title: "Autumn to Winter Soundtrack",
+          timezone: "Europe/Madrid",
+          start: "2026-11-20",
+          end: "2026-12-17",
+          today: "2026-12-03",
+        },
+        "cross-year": {
+          title: "New Year Countdown",
+          timezone: "Europe/Madrid",
+          start: "2026-12-18",
+          end: "2027-01-10",
+          today: "2027-01-01",
+        },
+        "single-month": {
+          title: "Spotify Advent",
+          timezone: "Europe/Madrid",
+          start: "2026-12-01",
+          end: "2026-12-24",
+          today: "2026-12-11",
+        },
+        "short-cross": {
+          title: "Spring Weekend Mix",
+          timezone: "America/New_York",
+          start: "2026-05-29",
+          end: "2026-06-02",
+          today: "2026-05-31",
+        },
+        "max-31": {
+          title: "31 Days of Discovery",
+          timezone: "Europe/Madrid",
+          start: "2026-01-15",
+          end: "2026-02-14",
+          today: "2026-02-02",
+        },
+      };
+
+      const MOCK_TRACKS = [
+        {
+          id: "4cOdK2wGLETKBW3PvgPWqT",
+          title: "Midnight City",
+          artist: "M83",
+          color: "#6366f1",
+          emoji: "🌃",
+        },
+        {
+          id: "7qiZfU4dY1lWllzX7mPBI3",
+          title: "Holocene",
+          artist: "Bon Iver",
+          color: "#0ea5e9",
+          emoji: "❄️",
+        },
+        {
+          id: "3n3Ppam7vgaVa1iaRUc9Lp",
+          title: "Mr. Brightside",
+          artist: "The Killers",
+          color: "#f43f5e",
+          emoji: "⚡",
+        },
+        {
+          id: "0VjIjW4GlUZAMYd2vXMi3b",
+          title: "Blinding Lights",
+          artist: "The Weeknd",
+          color: "#eab308",
+          emoji: "✨",
+        },
+        {
+          id: "6habFhsOp2NvshLv26DqMb",
+          title: "Instant Crush",
+          artist: "Daft Punk, Julian Casablancas",
+          color: "#8b5cf6",
+          emoji: "🤖",
+        },
+        {
+          id: "2takcwOaAZWiXQijPHIx7B",
+          title: "Time",
+          artist: "Hans Zimmer",
+          color: "#14b8a6",
+          emoji: "⏳",
+        },
+        {
+          id: "5ChkMS8OtdzJeqyybCc9R5",
+          title: "Dreams",
+          artist: "Fleetwood Mac",
+          color: "#ec4899",
+          emoji: "🌙",
+        },
+        {
+          id: "1BxfuPKGuaTgP7aM0Bbdwr",
+          title: "Cruel Summer",
+          artist: "Taylor Swift",
+          color: "#f97316",
+          emoji: "☀️",
+        },
+        {
+          id: "0tgVpDi06FyKpA1z0VMD4v",
+          title: "Nude",
+          artist: "Radiohead",
+          color: "#3b82f6",
+          emoji: "🌊",
+        },
+        {
+          id: "4uLU6hMCjMI75M1A2tKUQC",
+          title: "Electric Feel",
+          artist: "MGMT",
+          color: "#10b981",
+          emoji: "⚡",
+        },
+      ];
+
+      const MONTH_NAMES = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+      ];
+      const MONTH_SHORT = [
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec",
+      ];
+      const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+      // =========================================================================
+      // STATE
+      // =========================================================================
+      const state = {
+        variant: getInitialVariant(),
+        mode: "visitor", // 'visitor' | 'creator'
+        presetKey: "cross-month",
+        days: [], // built from preset
+        playingDate: null,
+        selectedCreatorDate: null,
+      };
+
+      function getInitialVariant() {
+        const params = new URLSearchParams(window.location.search);
+        const v = (params.get("variant") || "A").toUpperCase();
+        return VARIANTS.some((x) => x.key === v) ? v : "A";
+      }
+
+      function setVariant(key) {
+        state.variant = key;
+        const url = new URL(window.location.href);
+        url.searchParams.set("variant", key);
+        try {
+          window.history.replaceState({}, "", url.toString());
+        } catch {
+          // file:// fallback
+        }
+        render();
+      }
+
+      function parseISO(iso) {
+        const [y, m, d] = iso.split("-").map(Number);
+        return new Date(Date.UTC(y, m - 1, d));
+      }
+      function toISO(date) {
+        const y = date.getUTCFullYear();
+        const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+        const d = String(date.getUTCDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+      }
+      // Monday = 0 ... Sunday = 6
+      function weekdayMon0(date) {
+        return (date.getUTCDay() + 6) % 7;
+      }
+
+      function buildDaysFromPreset(presetKey) {
+        const p = PRESETS[presetKey];
+        const start = parseISO(p.start);
+        const end = parseISO(p.end);
+        const today = p.today;
+        const days = [];
+        let idx = 0;
+
+        for (let cur = new Date(start); cur <= end; cur.setUTCDate(cur.getUTCDate() + 1)) {
+          const iso = toISO(cur);
+          const track = MOCK_TRACKS[idx % MOCK_TRACKS.length];
+          const isFuture = iso > today;
+          const isToday = iso === today;
+
+          // Seed realistic Visitor states:
+          // - Earlier past days: discovered (with 1 unavailable Track demo on index 2)
+          // - Last 2 unlocked days (including today): available (ready to discover!)
+          // - Future days: locked
+          let visitorState = "locked";
+          if (!isFuture) {
+            visitorState = "discovered";
+          }
+
+          // Seed realistic Creator state (~70% assigned, including one duplicate Track warning)
+          const creatorAssigned = idx % 3 !== 2;
+          const creatorTrack = creatorAssigned
+            ? MOCK_TRACKS[idx === 4 ? 0 : idx % MOCK_TRACKS.length]
+            : null;
+
+          days.push({
+            iso,
+            year: cur.getUTCFullYear(),
+            month: cur.getUTCMonth(), // 0-11
+            day: cur.getUTCDate(),
+            weekday: weekdayMon0(cur),
+            isToday,
+            visitorState,
+            isUnavailable: idx === 2, // demonstrate graceful degradation from Ticket #4
+            track,
+            creatorTrack,
+          });
+          idx++;
+        }
+
+        // Make the last 2 unlocked days "available" so user can click to discover them
+        const unlocked = days.filter((d) => d.visitorState !== "locked");
+        unlocked.slice(-2).forEach((d) => {
+          d.visitorState = "available";
+        });
+
+        state.days = days;
+        state.playingDate =
+          unlocked.length > 0 && unlocked[0].visitorState === "discovered" ? unlocked[0].iso : null;
+        state.selectedCreatorDate = days[0]?.iso || null;
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2200);
+      }
+
+      // =========================================================================
+      // INTERACTIONS
+      // =========================================================================
+      function onVisitorDayClick(iso) {
+        const day = state.days.find((d) => d.iso === iso);
+        if (!day) return;
+
+        if (day.visitorState === "locked") {
+          showToast(
+            `Locked until ${MONTH_SHORT[day.month]} ${day.day} (${PRESETS[state.presetKey].timezone})`,
+          );
+          return;
+        }
+        if (day.visitorState === "available") {
+          day.visitorState = "discovered";
+          state.playingDate = day.iso;
+          showToast(
+            `Discovered ${MONTH_SHORT[day.month]} ${day.day}: "${day.track.title}" (shared for all Visitors)`,
+          );
+          render();
+          return;
+        }
+        // Discovered -> toggle playing
+        state.playingDate = state.playingDate === day.iso ? null : day.iso;
+        render();
+      }
+
+      function onSimulateTrackEnd() {
+        if (!state.playingDate) return;
+        showToast("playback_update: Track ended → Calendar Day returned to normal size");
+        state.playingDate = null;
+        render();
+      }
+
+      function onCreatorDayClick(iso) {
+        state.selectedCreatorDate =
+          state.selectedCreatorDate === iso && state.variant === "C" ? null : iso;
+        render();
+      }
+
+      function onAssignTrack(iso, trackId) {
+        const day = state.days.find((d) => d.iso === iso);
+        if (!day) return;
+        day.creatorTrack = trackId ? MOCK_TRACKS.find((t) => t.id === trackId) : null;
+        if (state.variant === "B") {
+          state.selectedCreatorDate = null; // close modal in Variant B
+        }
+        render();
+      }
+
+      function getDuplicateTrackIds() {
+        const counts = {};
+        state.days.forEach((d) => {
+          if (d.creatorTrack) {
+            counts[d.creatorTrack.id] = (counts[d.creatorTrack.id] || 0) + 1;
+          }
+        });
+        return new Set(Object.keys(counts).filter((id) => counts[id] > 1));
+      }
+
+      // =========================================================================
+      // SHARED RENDER HELPERS (Day tile content & Mock Embed)
+      // =========================================================================
+      function renderDayTile(day, opts = {}) {
+        const { showMonthTag = false, isMonthStart = false, extraClass = "" } = opts;
+        const dups = getDuplicateTrackIds();
+
+        if (state.mode === "visitor") {
+          const isPlaying = state.playingDate === day.iso;
+          const st = isPlaying ? "playing" : day.visitorState;
+          const unavailClass =
+            st !== "locked" && st !== "available" && day.isUnavailable ? "state-unavailable" : "";
+
+          let bodyHtml = "";
+          if (st === "locked") {
+            bodyHtml = `
+              <div style="margin-top:14px; font-size:20px; opacity:0.55;">🔒</div>
+              <div class="status-footer"><span>Locked</span><span>${MONTH_SHORT[day.month]} ${day.day}</span></div>
+            `;
+          } else if (st === "available") {
+            bodyHtml = `
+              <div style="margin-top:10px; font-size:13px; font-weight:700; color:#fcd34d;">✨ Ready to discover</div>
+              <div class="status-footer"><span style="color:#fbbf24;">Tap to reveal</span></div>
+            `;
+          } else if (day.isUnavailable) {
+            bodyHtml = `
+              <div class="track-mini">
+                <div class="cover-art" style="background:#3f1d24;">⚠️</div>
+                <div class="track-meta">
+                  <div class="track-title">${day.track.title}</div>
+                  <div class="track-artist" style="color:#fca5a5;">Unavailable on Spotify</div>
+                </div>
+              </div>
+              <div class="status-footer">
+                <a class="open-spotify-link" href="https://open.spotify.com/track/${day.track.id}" target="_blank" onclick="event.stopPropagation()">Open in Spotify ↗</a>
+              </div>
+            `;
+          } else {
+            bodyHtml = `
+              <div class="track-mini">
+                <div class="cover-art" style="background:${day.track.color};">${day.track.emoji}</div>
+                <div class="track-meta">
+                  <div class="track-title">${day.track.title}</div>
+                  <div class="track-artist">${day.track.artist}</div>
+                </div>
+              </div>
+              <div class="status-footer">
+                ${
+                  isPlaying
+                    ? `<span style="color:#6ee7b7; font-weight:700; display:inline-flex; align-items:center; gap:6px;"><span class="eq"><span></span><span></span><span></span></span> Playing</span>`
+                    : `<span>▶ Play</span>`
+                }
+                <a class="open-spotify-link" href="https://open.spotify.com/track/${day.track.id}" target="_blank" onclick="event.stopPropagation()">Spotify ↗</a>
+              </div>
+            `;
+          }
+
+          return `
+            <button class="day-tile state-${st} ${unavailClass} ${extraClass}" onclick="onVisitorDayClick('${day.iso}')">
+              <div class="day-top">
+                <span class="day-num">${day.day}</span>
+                <div style="display:flex; gap:4px; align-items:center;">
+                  ${day.isToday ? `<span class="today-badge">Today</span>` : ""}
+                  ${showMonthTag ? `<span class="day-month-tag ${isMonthStart ? "month-start" : ""}">${MONTH_SHORT[day.month]}</span>` : ""}
+                </div>
+              </div>
+              ${bodyHtml}
+            </button>
+          `;
+        } else {
+          // CREATOR MODE
+          const selected = state.selectedCreatorDate === day.iso;
+          const t = day.creatorTrack;
+          const isDup = t && dups.has(t.id);
+          const classes = [
+            "day-tile",
+            t ? "creator-assigned" : "creator-empty",
+            selected ? "creator-selected" : "",
+            isDup ? "creator-duplicate" : "",
+            extraClass,
+          ].join(" ");
+
+          const bodyHtml = t
+            ? `
+              <div class="track-mini">
+                <div class="cover-art" style="background:${t.color};">${t.emoji}</div>
+                <div class="track-meta">
+                  <div class="track-title">${t.title}</div>
+                  <div class="track-artist">${t.artist}</div>
+                </div>
+              </div>
+              <div class="status-footer">
+                ${isDup ? `<span style="color:#fcd34d;">⚠ Duplicate Track</span>` : `<span style="color:#6ee7b7;">✓ Assigned</span>`}
+                <span>Edit</span>
+              </div>
+            `
+            : `
+              <div style="margin-top:14px; font-size:12px; color:var(--muted); text-align:center;">+ Assign Track</div>
+              <div class="status-footer"><span>Required</span></div>
+            `;
+
+          return `
+            <button class="${classes}" onclick="onCreatorDayClick('${day.iso}')">
+              <div class="day-top">
+                <span class="day-num">${day.day}</span>
+                ${showMonthTag ? `<span class="day-month-tag ${isMonthStart ? "month-start" : ""}">${MONTH_SHORT[day.month]}</span>` : ""}
+              </div>
+              ${bodyHtml}
+            </button>
+          `;
+        }
+      }
+
+      function renderMockEmbed(day) {
+        if (!day) return "";
+        return `
+          <div class="mock-embed">
+            <button class="play-circle" title="Manual Play/Pause in Spotify Embed" onclick="showToast('Spotify Embed manual toggle')">❚❚</button>
+            <div class="embed-info">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <strong>${day.track.title}</strong>
+                <span style="color:var(--muted); font-size:12px;">— ${day.track.artist}</span>
+                <span class="pill green" style="font-size:10px; padding:1px 6px;">${MONTH_SHORT[day.month]} ${day.day}</span>
+              </div>
+              <div class="embed-bar"><div></div></div>
+            </div>
+            <div class="embed-actions">
+              <a class="btn-sm" style="text-decoration:none;" href="https://open.spotify.com/track/${day.track.id}" target="_blank">Open in Spotify ↗</a>
+              <button class="btn-sm" onclick="onSimulateTrackEnd()">Simulate end</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderCreatorPickerContent(day) {
+        if (!day)
+          return `<p style="color:var(--muted); font-size:13px;">Select any Calendar Day to assign a Spotify Track.</p>`;
+        return `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <div>
+              <div style="font-size:11px; text-transform:uppercase; color:#a5b4fc; font-weight:700;">Assign Track</div>
+              <h3 style="margin:2px 0 0; font-size:16px;">${MONTH_NAMES[day.month]} ${day.day}, ${day.year}</h3>
+            </div>
+            ${day.creatorTrack ? `<button class="btn-sm" onclick="onAssignTrack('${day.iso}', null)">Clear</button>` : ""}
+          </div>
+          <input type="text" placeholder="Search Spotify or paste track URL..." style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-strong); background:var(--bg); color:var(--text); margin-bottom:12px; font-size:13px;" />
+          <div style="max-height:240px; overflow-y:auto;">
+            ${MOCK_TRACKS.slice(0, 6)
+              .map(
+                (t) => `
+              <button class="track-option" onclick="onAssignTrack('${day.iso}', '${t.id}')">
+                <div class="cover-art" style="width:32px; height:32px; font-size:14px; background:${t.color};">${t.emoji}</div>
+                <div class="track-meta">
+                  <div class="track-title">${t.title}</div>
+                  <div class="track-artist">${t.artist}</div>
+                </div>
+                ${day.creatorTrack?.id === t.id ? `<span class="pill green">Selected</span>` : `<span style="font-size:11px; color:var(--muted);">Pick</span>`}
+              </button>
+            `,
+              )
+              .join("")}
+          </div>
+        `;
+      }
+
+      function renderHeader() {
+        const preset = PRESETS[state.presetKey];
+        const assignedCount = state.days.filter((d) => d.creatorTrack).length;
+        const discoveredCount = state.days.filter((d) => d.visitorState === "discovered").length;
+        const total = state.days.length;
+        const first = state.days[0];
+        const last = state.days[state.days.length - 1];
+        const rangeLabel = `${MONTH_SHORT[first.month]} ${first.day}, ${first.year} – ${MONTH_SHORT[last.month]} ${last.day}, ${last.year}`;
+
+        const rightActions =
+          state.mode === "creator"
+            ? `
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span class="pill ${assignedCount === total ? "green" : "amber"}">${assignedCount} / ${total} Calendar Days assigned</span>
+              <button class="btn-primary" ${assignedCount < total ? "disabled" : ""} onclick="showToast('Published! Share Link generated.')">
+                Publish Calendar
+              </button>
+            </div>
+          `
+            : `
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span class="pill green">${discoveredCount} / ${total} discovered</span>
+              <span class="pill">TZ: ${preset.timezone}</span>
+            </div>
+          `;
+
+        return `
+          <header class="cal-header">
+            <div>
+              <h1 class="cal-title">${preset.title}</h1>
+              <div class="cal-subtitle">
+                <span>📅 ${rangeLabel} (${total} Calendar Days)</span>
+                <span class="pill">${state.mode === "visitor" ? "Visitor View" : "Creator Editor"}</span>
+              </div>
+            </div>
+            ${rightActions}
+          </header>
+          ${
+            state.mode === "visitor"
+              ? `
+            <div class="legend">
+              <span class="legend-item"><span class="dot locked"></span> Locked (future)</span>
+              <span class="legend-item"><span class="dot available"></span> Available (tap to discover)</span>
+              <span class="legend-item"><span class="dot discovered"></span> Discovered (shared)</span>
+              <span class="legend-item"><span class="dot playing"></span> Playing</span>
+            </div>
+          `
+              : ""
+          }
+        `;
+      }
+
+      // =========================================================================
+      // VARIANT A: SPLIT MONTH CALENDARS (Mon–Sun per month)
+      // =========================================================================
+      function renderVariantA() {
+        // Group days by YYYY-MM
+        const months = [];
+        state.days.forEach((d) => {
+          const key = `${d.year}-${d.month}`;
+          let group = months.find((m) => m.key === key);
+          if (!group) {
+            group = { key, year: d.year, month: d.month, days: [] };
+            months.push(group);
+          }
+          group.days.push(d);
+        });
+
+        const blocksHtml = months
+          .map((m) => {
+            const firstWeekday = m.days[0].weekday;
+            const lastWeekday = m.days[m.days.length - 1].weekday;
+            const cells = [];
+
+            // Leading placeholders to align Monday column
+            for (let i = 0; i < firstWeekday; i++) {
+              cells.push(`<div class="day-tile out-of-range"></div>`);
+            }
+            m.days.forEach((d) => {
+              cells.push(renderDayTile(d, { showMonthTag: false }));
+            });
+            // Trailing placeholders to complete the last week row
+            for (let i = lastWeekday + 1; i < 7; i++) {
+              cells.push(`<div class="day-tile out-of-range"></div>`);
+            }
+
+            return `
+              <section class="va-month-block">
+                <div class="va-month-heading">
+                  <h2>${MONTH_NAMES[m.month]} ${m.year}</h2>
+                  <span class="pill">${m.days.length} Calendar Days</span>
+                </div>
+                <div class="va-weekdays">${WEEKDAYS.map((w) => `<div>${w}</div>`).join("")}</div>
+                <div class="va-grid">${cells.join("")}</div>
+              </section>
+            `;
+          })
+          .join("");
+
+        const playingDay = state.days.find((d) => d.iso === state.playingDate);
+        const selectedDay = state.days.find((d) => d.iso === state.selectedCreatorDate);
+
+        if (state.mode === "creator") {
+          return `
+            <div class="va-layout with-drawer">
+              <div>${blocksHtml}</div>
+              <aside class="va-drawer">${renderCreatorPickerContent(selectedDay)}</aside>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="va-layout">
+            <div>${blocksHtml}</div>
+          </div>
+          ${playingDay ? `<div class="va-bottom-player">${renderMockEmbed(playingDay)}</div>` : ""}
+        `;
+      }
+
+      // =========================================================================
+      // VARIANT B: CONTINUOUS ADVENT GRID (No weekday padding, inline month dividers)
+      // =========================================================================
+      function renderVariantB() {
+        const playingDay = state.days.find((d) => d.iso === state.playingDate);
+        const selectedDay = state.days.find((d) => d.iso === state.selectedCreatorDate);
+
+        const stageHtml =
+          state.mode === "visitor"
+            ? playingDay
+              ? `
+                <section class="vb-stage">
+                  <div class="vb-stage-cover" style="background:${playingDay.track.color};">${playingDay.track.emoji}</div>
+                  <div>
+                    <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:#6ee7b7; font-weight:700; margin-bottom:6px;">
+                      Now Playing · ${MONTH_NAMES[playingDay.month]} ${playingDay.day}
+                    </div>
+                    ${renderMockEmbed(playingDay)}
+                  </div>
+                </section>
+              `
+              : `<section class="vb-stage empty">Select any discovered or available Calendar Day below to play its Track here.</section>`
+            : "";
+
+        let lastMonthKey = null;
+        const gridItems = [];
+        state.days.forEach((d, i) => {
+          const monthKey = `${d.year}-${d.month}`;
+          const isMonthStart = monthKey !== lastMonthKey;
+          if (isMonthStart) {
+            // Show month divider when crossing into a new month (or for first month if multi-month)
+            gridItems.push(`<div class="vb-month-divider">${MONTH_NAMES[d.month]} ${d.year}</div>`);
+            lastMonthKey = monthKey;
+          }
+          gridItems.push(
+            renderDayTile(d, { showMonthTag: true, isMonthStart: isMonthStart && i > 0 }),
+          );
+        });
+
+        const modalHtml =
+          state.mode === "creator" && selectedDay
+            ? `
+              <div class="vb-modal-backdrop" onclick="if(event.target===this){ state.selectedCreatorDate=null; render(); }">
+                <div class="vb-modal">
+                  ${renderCreatorPickerContent(selectedDay)}
+                  <div style="text-align:right; margin-top:12px;">
+                    <button class="btn-sm" onclick="state.selectedCreatorDate=null; render();">Close</button>
+                  </div>
+                </div>
+              </div>
+            `
+            : "";
+
+        return `
+          ${stageHtml}
+          <section class="vb-grid">${gridItems.join("")}</section>
+          ${modalHtml}
+        `;
+      }
+
+      // =========================================================================
+      // VARIANT C: CONTINUOUS WEEK-STRIPS WITH MONTH SEAM & INLINE ROW DRAWER
+      // =========================================================================
+      function renderVariantC() {
+        // Build Mon–Sun weeks continuously from start week to end week
+        const firstDay = state.days[0];
+        const firstMonthKey = `${firstDay.year}-${firstDay.month}`;
+        const weeks = [];
+        let currentWeek = new Array(7).fill(null);
+
+        state.days.forEach((d) => {
+          if (d.weekday === 0 && currentWeek.some(Boolean)) {
+            weeks.push(currentWeek);
+            currentWeek = new Array(7).fill(null);
+          }
+          currentWeek[d.weekday] = d;
+        });
+        if (currentWeek.some(Boolean)) weeks.push(currentWeek);
+
+        const activeIso = state.mode === "visitor" ? state.playingDate : state.selectedCreatorDate;
+
+        const weeksHtml = weeks
+          .map((week) => {
+            const presentDays = week.filter(Boolean);
+            const monthsInWeek = [...new Set(presentDays.map((d) => `${MONTH_SHORT[d.month]}`))];
+            const isCrossMonth = monthsInWeek.length > 1;
+
+            const cellsHtml = week
+              .map((d, colIdx) => {
+                if (!d) return `<div class="day-tile out-of-range"></div>`;
+                const isFirstMonth = `${d.year}-${d.month}` === firstMonthKey;
+                const prevInWeek = colIdx > 0 ? week[colIdx - 1] : null;
+                const isSeamLeft = prevInWeek && prevInWeek.month !== d.month;
+                const extraClass = [
+                  isFirstMonth ? "vc-tile-month-a" : "vc-tile-month-b",
+                  isSeamLeft ? "vc-month-seam-left" : "",
+                ].join(" ");
+                return renderDayTile(d, {
+                  showMonthTag: isSeamLeft || d.day === 1 || d.iso === firstDay.iso,
+                  isMonthStart: d.day === 1,
+                  extraClass,
+                });
+              })
+              .join("");
+
+            const activeInThisWeek = presentDays.find((d) => d.iso === activeIso);
+            let inlineDrawer = "";
+            if (activeInThisWeek) {
+              if (state.mode === "visitor") {
+                inlineDrawer = `
+                  <div class="vc-inline-drawer">
+                    <div style="flex:1; min-width:260px;">${renderMockEmbed(activeInThisWeek)}</div>
+                    <button class="btn-sm" onclick="state.playingDate=null; render();">Close</button>
+                  </div>
+                `;
+              } else {
+                inlineDrawer = `
+                  <div class="vc-inline-drawer editor">
+                    <div style="flex:1; min-width:280px;">${renderCreatorPickerContent(activeInThisWeek)}</div>
+                    <button class="btn-sm" onclick="state.selectedCreatorDate=null; render();">Done</button>
+                  </div>
+                `;
+              }
+            }
+
+            return `
+              <div class="vc-week-wrap">
+                <div class="vc-week-row">
+                  <div class="vc-gutter ${isCrossMonth ? "cross-month" : ""}">
+                    ${monthsInWeek.join("<br>↓<br>")}
+                  </div>
+                  ${cellsHtml}
+                </div>
+                ${inlineDrawer}
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="vc-header-row">
+            <div>Month</div>
+            ${WEEKDAYS.map((w) => `<div>${w}</div>`).join("")}
+          </div>
+          ${weeksHtml}
+        `;
+      }
+
+      // =========================================================================
+      // MAIN RENDER & EVENT WIRING
+      // =========================================================================
+      function render() {
+        const app = document.getElementById("app");
+        let body = "";
+        if (state.variant === "A") body = renderVariantA();
+        if (state.variant === "B") body = renderVariantB();
+        if (state.variant === "C") body = renderVariantC();
+
+        app.innerHTML = renderHeader() + body;
+
+        // Update floating switcher label
+        const vObj = VARIANTS.find((v) => v.key === state.variant);
+        document.getElementById("variantLabel").innerHTML =
+          `<strong>${vObj.key}</strong> (${vObj.name}) <span class="kbd-hint">← / →</span>`;
+
+        // Update state readout (surface state on every action/switch)
+        const discovered = state.days.filter((d) => d.visitorState === "discovered").length;
+        const assigned = state.days.filter((d) => d.creatorTrack).length;
+        document.getElementById("stateReadout").textContent =
+          `variant=${state.variant} | mode=${state.mode} | range=${state.presetKey} | playing=${state.playingDate || "none"} | discovered=${discovered}/${state.days.length} | assigned=${assigned}/${state.days.length}`;
+      }
+
+      function cycleVariant(delta) {
+        const idx = VARIANTS.findIndex((v) => v.key === state.variant);
+        const next = VARIANTS[(idx + delta + VARIANTS.length) % VARIANTS.length];
+        setVariant(next.key);
+      }
+
+      document.getElementById("prevVariant").addEventListener("click", () => cycleVariant(-1));
+      document.getElementById("nextVariant").addEventListener("click", () => cycleVariant(1));
+
+      document.addEventListener("keydown", (e) => {
+        const tag = (e.target.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable)
+          return;
+        if (e.key === "ArrowLeft") cycleVariant(-1);
+        if (e.key === "ArrowRight") cycleVariant(1);
+      });
+
+      document.getElementById("modeToggle").addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-mode]");
+        if (!btn) return;
+        state.mode = btn.dataset.mode;
+        if (state.mode === "creator" && state.variant === "B") {
+          state.selectedCreatorDate = null; // don't auto-open modal on mode switch
+        } else if (state.mode === "creator" && !state.selectedCreatorDate) {
+          state.selectedCreatorDate = state.days[0]?.iso || null;
+        }
+        document
+          .querySelectorAll("#modeToggle button")
+          .forEach((b) => b.classList.toggle("active", b === btn));
+        render();
+      });
+
+      document.getElementById("presetSelect").addEventListener("change", (e) => {
+        state.presetKey = e.target.value;
+        buildDaysFromPreset(state.presetKey);
+        if (state.mode === "creator" && state.variant === "B") {
+          state.selectedCreatorDate = null;
+        }
+        render();
+      });
+
+      document.getElementById("resetBtn").addEventListener("click", () => {
+        buildDaysFromPreset(state.presetKey);
+        showToast("Prototype states reset");
+        render();
+      });
+
+      // Boot
+      buildDaysFromPreset(state.presetKey);
+      render();
+    </script>
+  </body>
+</html>
