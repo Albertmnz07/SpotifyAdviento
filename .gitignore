@@ -1,0 +1,48 @@
+# === Entorno y secretos ===
+.env
+.env.*
+!.env.example
+mise.local.toml
+.mise.local.toml
+
+# === Rust / Cargo ===
+target/
+**/*.rs.bk
+*.pdb
+
+# === Frontend / JS / TS ===
+node_modules/
+dist/
+build/
+.next/
+.nuxt/
+.svelte-kit/
+.vite/
+.turbo/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# === Cachés y artefactos temporales ===
+*.log
+*.tmp
+*.temp
+.cache/
+
+# === Editores e IDEs ===
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# === Sistema operativo ===
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store

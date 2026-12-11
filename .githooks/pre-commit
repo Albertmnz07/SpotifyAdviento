@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v mise >/dev/null 2>&1; then
+    echo "Error: 'mise' no está disponible en el PATH." >&2
+    echo "Instala mise o asegúrate de que esté en tu PATH antes de hacer commit." >&2
+    exit 1
+fi
+
+snapshot_worktree() {
+    {
+        git diff
+        while IFS= read -r -d '' file; do
+            printf '%s:' "$file"
+            git hash-object -- "$file" 2>/dev/null || true
+        done < <(git ls-files --others --exclude-standard -z)
+    } | git hash-object --stdin
+}
+
+before_state=$(snapshot_worktree)
+
+echo "[pre-commit] Ejecutando mise run fmt..."
+if ! mise run fmt; then
+    echo "Error: 'mise run fmt' falló. Commit cancelado." >&2
+    exit 1
+fi
+
+after_state=$(snapshot_worktree)
+
+if [ "$before_state" != "$after_state" ]; then
+    echo "" >&2
+    echo "Error: 'mise run fmt' ha modificado archivos." >&2
+    echo "Revisa los cambios de formato, añádelos al staging (git add <archivos>) y vuelve a intentar el commit." >&2
+    exit 1
+fi
+
+echo "[pre-commit] Ejecutando mise run check..."
+if ! mise run check; then
+    echo "Error: 'mise run check' falló. Commit cancelado." >&2
+    exit 1
+fi
+
+echo "[pre-commit] Ejecutando mise run test..."
+if ! mise run test; then
+    echo "Error: 'mise run test' falló. Commit cancelado." >&2
+    exit 1
+fi
+
+echo "[pre-commit] Todo correcto."

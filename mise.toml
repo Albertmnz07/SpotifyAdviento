@@ -1,0 +1,63 @@
+[tools]
+rust = "stable"
+oxlint = "latest"
+"aqua:oxc-project/oxc/oxfmt" = "latest"
+
+[env]
+_.file = ".env"
+RUST_LOG = "debug"
+
+[tasks."backend:dev"]
+description = "Run backend in dev mode"
+dir = "apps/backend"
+run = "cargo run"
+
+[tasks."backend:test"]
+description = "Run backend tests"
+dir = "apps/backend"
+run = "cargo test"
+
+[tasks."backend:fmt"]
+description = "Format backend code with rustfmt"
+dir = "apps/backend"
+run = "cargo fmt"
+
+[tasks."backend:check"]
+description = "Format check, clippy, and cargo check for backend"
+dir = "apps/backend"
+run = [
+    "cargo fmt --check",
+    "cargo clippy -- -D warnings",
+    "cargo check",
+]
+
+[tasks."oxc:fmt"]
+description = "Format JS/TS/JSON files with oxfmt"
+run = "oxfmt --no-error-on-unmatched-pattern apps/frontend apps/contracts"
+
+[tasks."oxc:lint"]
+description = "Lint JS/TS files with oxlint"
+run = "oxlint --deny-warnings --no-error-on-unmatched-pattern apps/frontend apps/contracts"
+
+[tasks."oxc:check"]
+description = "Format check and lint with oxfmt and oxlint"
+run = [
+    "oxfmt --check --no-error-on-unmatched-pattern apps/frontend apps/contracts",
+    "oxlint --deny-warnings --no-error-on-unmatched-pattern apps/frontend apps/contracts",
+]
+
+[tasks.dev]
+description = "Run active apps in dev mode"
+depends = ["backend:dev"]
+
+[tasks.test]
+description = "Run all tests"
+depends = ["backend:test"]
+
+[tasks.fmt]
+description = "Format all code (Rust + Oxc)"
+depends = ["backend:fmt", "oxc:fmt"]
+
+[tasks.check]
+description = "Run all checks (Rust + Oxc)"
+depends = ["backend:check", "oxc:check"]
