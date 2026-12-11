@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PROTOTYPE — Spotify Playback Validation (Issue #3)</title>
+    <style>
+      :root {
+        --bg: #0f1419;
+        --surface: #182026;
+        --surface-2: #202b33;
+        --border: #2f3b45;
+        --text: #eef2f5;
+        --muted: #9aa7b2;
+        --accent: #1db954;
+        --accent-soft: rgba(29, 185, 84, 0.16);
+        --warn: #f59e0b;
+        --locked: #27313a;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.5;
+        padding: 24px;
+      }
+
+      .container {
+        max-width: 1040px;
+        margin: 0 auto;
+        display: grid;
+        gap: 20px;
+      }
+
+      .banner {
+        border: 1px dashed var(--warn);
+        background: rgba(245, 158, 11, 0.08);
+        border-radius: 10px;
+        padding: 14px 18px;
+      }
+
+      .banner h1 {
+        margin: 0 0 6px;
+        font-size: 1.1rem;
+        color: var(--warn);
+      }
+
+      .banner p,
+      .banner ul {
+        margin: 6px 0 0;
+        font-size: 0.92rem;
+        color: var(--text);
+      }
+
+      .grid-layout {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr;
+        gap: 20px;
+        align-items: start;
+      }
+
+      @media (max-width: 860px) {
+        .grid-layout {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+      }
+
+      .panel h2 {
+        margin: 0 0 12px;
+        font-size: 1rem;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      .calendar-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 14px;
+      }
+
+      .calendar-day {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px;
+        background: var(--surface-2);
+        cursor: pointer;
+        text-align: left;
+        color: var(--text);
+        transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-height: 126px;
+      }
+
+      .calendar-day.locked {
+        background: var(--locked);
+        color: var(--muted);
+        cursor: not-allowed;
+        opacity: 0.7;
+      }
+
+      .calendar-day.available {
+        border-color: var(--accent);
+        animation: pulse 2.2s infinite;
+      }
+
+      .calendar-day.playing {
+        transform: scale(1.04);
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px var(--accent-soft);
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          box-shadow: 0 0 0 0 rgba(29, 185, 84, 0.35);
+        }
+        50% {
+          box-shadow: 0 0 0 6px rgba(29, 185, 84, 0);
+        }
+      }
+
+      .day-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.85rem;
+        color: var(--muted);
+      }
+
+      .badge {
+        font-size: 0.72rem;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+
+      .badge.playing {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      .track-info {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .track-cover {
+        width: 48px;
+        height: 48px;
+        border-radius: 6px;
+        object-fit: cover;
+        background: var(--surface);
+      }
+
+      .track-title {
+        font-weight: 600;
+        font-size: 0.95rem;
+      }
+
+      .track-artist {
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+
+      .state-list {
+        display: grid;
+        gap: 8px;
+        font-size: 0.9rem;
+      }
+
+      .state-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 6px 10px;
+        background: var(--surface-2);
+        border-radius: 6px;
+      }
+
+      .state-row strong {
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      button.action {
+        background: var(--surface-2);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 7px 12px;
+        cursor: pointer;
+        font-size: 0.85rem;
+      }
+
+      button.action:hover {
+        border-color: var(--accent);
+      }
+
+      .embed-box {
+        margin-top: 12px;
+        min-height: 152px;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #121212;
+      }
+
+      .log {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.78rem;
+        background: #0b0f13;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px;
+        max-height: 220px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+      }
+
+      .walkthrough {
+        font-size: 0.88rem;
+        color: var(--muted);
+        margin: 0;
+        padding-left: 18px;
+      }
+
+      .walkthrough li {
+        margin-bottom: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <section class="banner">
+        <h1>PROTOTYPE — Throwaway Spotify Playback Validation (Issue #3)</h1>
+        <p>
+          <strong>Question:</strong> For a <strong>Visitor</strong> with <em>no Spotify login / no Premium</em> (and compared with a logged-in session), does the Spotify Embed + iFrame API satisfy our MVP playback rules?
+        </p>
+        <ul>
+          <li><strong>Autoplay on discover:</strong> Does clicking an available Calendar Day start audio immediately, or is a second click inside the Embed required?</li>
+          <li><strong>Single-track enforcement &amp; end detection:</strong> Does switching Calendar Days cleanly stop the previous Track, and does <code>playback_update</code> reliably signal when the 30s preview ends?</li>
+          <li><strong>UX verdict:</strong> Does this Embed-based playback satisfy the MVP vision?</li>
+        </ul>
+      </section>
+
+      <div class="grid-layout">
+        <section class="panel">
+          <h2>Calendar (Visitor View)</h2>
+          <div id="calendar-grid" class="calendar-grid"></div>
+
+          <div class="controls">
+            <button id="btn-pause" class="action" type="button">Pause Embed</button>
+            <button id="btn-reset" class="action" type="button">Reset Calendar State</button>
+            <button id="btn-clear-log" class="action" type="button">Clear Event Log</button>
+          </div>
+
+          <div class="embed-box">
+            <div id="spotify-embed"></div>
+          </div>
+        </section>
+
+        <div style="display: grid; gap: 20px;">
+          <section class="panel">
+            <h2>Current State</h2>
+            <div id="state-panel" class="state-list"></div>
+          </section>
+
+          <section class="panel">
+            <h2>Guided Walkthrough</h2>
+            <ol class="walkthrough">
+              <li>Open this page in an <strong>Incognito / logged-out</strong> browser window first.</li>
+              <li>Click <strong>Day 1 (Available)</strong>: check if it reveals the Track and starts playing automatically without clicking inside the Spotify Embed.</li>
+              <li>While Day 1 is playing, click <strong>Day 2 (Available)</strong>: verify Day 1 stops/shrinks and Day 2 starts.</li>
+              <li>Wait for the 30s preview to finish: check whether <strong>End detected</strong> turns <code>yes</code> and Day 2 shrinks back to normal size.</li>
+              <li>Click <strong>Day 4 (Locked)</strong>: verify nothing happens.</li>
+              <li>Repeat in a browser where you are <strong>logged into Spotify Premium</strong> to compare full-track vs 30s preview behavior.</li>
+            </ol>
+          </section>
+
+          <section class="panel">
+            <h2>iFrame API Event Log</h2>
+            <div id="event-log" class="log"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // =========================================================================
+      // Pure Calendar Playback State Module (isolated from DOM & Spotify SDK)
+      // =========================================================================
+      const INITIAL_DAYS = [
+        {
+          id: "2026-12-01",
+          label: "Dec 1",
+          status: "available", // locked | available | discovered
+          track: {
+            uri: "spotify:track:0bYg9bo50gSsH3LtXe2SQn",
+            title: "All I Want for Christmas Is You",
+            artist: "Mariah Carey",
+            coverUrl: "https://i.scdn.co/image/ab67616d0000b2734246e3158421f5abb75abc4f",
+          },
+        },
+        {
+          id: "2026-12-02",
+          label: "Dec 2",
+          status: "available",
+          track: {
+            uri: "spotify:track:2FRnf9qhLbvw8fu4IBXx78",
+            title: "Last Christmas",
+            artist: "Wham!",
+            coverUrl: "https://i.scdn.co/image/ab67616d0000b273f2d2adaa21ad616df6241e7d",
+          },
+        },
+        {
+          id: "2026-12-03",
+          label: "Dec 3",
+          status: "discovered",
+          track: {
+            uri: "spotify:track:5a1iz510sv2W9Dt1MvFd5R",
+            title: "It's Beginning to Look a Lot Like Christmas",
+            artist: "Michael Bublé",
+            coverUrl: "https://i.scdn.co/image/ab67616d0000b27347f5d42404133e3279c0e8b8",
+          },
+        },
+        {
+          id: "2026-12-25",
+          label: "Dec 25 (Future)",
+          status: "locked",
+          track: {
+            uri: "spotify:track:0lizgQ7Qw35od7CYaoMBZb",
+            title: "Santa Tell Me",
+            artist: "Ariana Grande",
+            coverUrl: "https://i.scdn.co/image/ab67616d0000b273d1431180541a7e1f794801f3",
+          },
+        },
+      ];
+
+      function createInitialState() {
+        return {
+          days: INITIAL_DAYS.map((d) => ({ ...d, track: { ...d.track } })),
+          playingDayId: null,
+          lastAction: "Initialized",
+          embedReady: false,
+          playback: {
+            isPaused: true,
+            positionMs: 0,
+            durationMs: 0,
+            endDetected: false,
+            wasPlaying: false,
+          },
+        };
+      }
+
+      function calendarReducer(state, action) {
+        switch (action.type) {
+          case "EMBED_READY":
+            return { ...state, embedReady: true, lastAction: "Spotify Embed API ready" };
+
+          case "SELECT_DAY": {
+            const target = state.days.find((d) => d.id === action.dayId);
+            if (!target || target.status === "locked") {
+              return { ...state, lastAction: `Ignored locked day (${action.dayId})` };
+            }
+            const days = state.days.map((d) =>
+              d.id === action.dayId && d.status === "available"
+                ? { ...d, status: "discovered" }
+                : d,
+            );
+            return {
+              ...state,
+              days,
+              playingDayId: target.id,
+              lastAction: `Selected ${target.label} (${target.track.title})`,
+              playback: {
+                ...state.playback,
+                isPaused: false,
+                positionMs: 0,
+                endDetected: false,
+                wasPlaying: false,
+              },
+            };
+          }
+
+          case "PLAYBACK_UPDATE": {
+            const { isPaused, position, duration } = action.payload;
+            const nearEnd = duration > 0 && position >= duration - 400;
+            const ended =
+              state.playingDayId !== null &&
+              ((state.playback.wasPlaying && isPaused && nearEnd) ||
+                (state.playback.wasPlaying && isPaused && position === 0 && state.playback.positionMs > 1000));
+
+            if (ended) {
+              return {
+                ...state,
+                playingDayId: null,
+                lastAction: "Playback ended (detected via playback_update)",
+                playback: {
+                  isPaused: true,
+                  positionMs: position,
+                  durationMs: duration,
+                  endDetected: true,
+                  wasPlaying: false,
+                },
+              };
+            }
+
+            return {
+              ...state,
+              playback: {
+                isPaused,
+                positionMs: position,
+                durationMs: duration,
+                endDetected: state.playback.endDetected,
+                wasPlaying: state.playback.wasPlaying || !isPaused,
+              },
+            };
+          }
+
+          case "MANUAL_PAUSE":
+            return {
+              ...state,
+              lastAction: "Manual pause requested",
+              playback: { ...state.playback, isPaused: true },
+            };
+
+          case "RESET":
+            return { ...createInitialState(), embedReady: state.embedReady };
+
+          default:
+            return state;
+        }
+      }
+
+      // =========================================================================
+      // Prototype UI Shell + Spotify iFrame API Wiring
+      // =========================================================================
+      let state = createInitialState();
+      let embedController = null;
+      const logEl = document.getElementById("event-log");
+      const gridEl = document.getElementById("calendar-grid");
+      const stateEl = document.getElementById("state-panel");
+
+      function appendLog(msg) {
+        const ts = new Date().toLocaleTimeString();
+        logEl.textContent = `[${ts}] ${msg}\n` + logEl.textContent;
+      }
+
+      function dispatch(action) {
+        state = calendarReducer(state, action);
+        render();
+      }
+
+      function formatMs(ms) {
+        const sec = Math.floor((ms || 0) / 1000);
+        const m = Math.floor(sec / 60);
+        const s = String(sec % 60).padStart(2, "0");
+        return `${m}:${s}`;
+      }
+
+      function render() {
+        gridEl.innerHTML = "";
+        for (const day of state.days) {
+          const isPlaying = state.playingDayId === day.id;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `calendar-day ${day.status}${isPlaying ? " playing" : ""}`;
+          btn.disabled = day.status === "locked";
+
+          const badgeText = isPlaying
+            ? "Playing"
+            : day.status === "locked"
+              ? "Locked"
+              : day.status === "available"
+                ? "Available"
+                : "Discovered";
+
+          btn.innerHTML = `
+            <div class="day-header">
+              <span>${day.label}</span>
+              <span class="badge ${isPlaying ? "playing" : ""}">${badgeText}</span>
+            </div>
+            ${
+              day.status === "discovered"
+                ? `<div class="track-info">
+                    <img class="track-cover" src="${day.track.coverUrl}" alt="" />
+                    <div>
+                      <div class="track-title">${day.track.title}</div>
+                      <div class="track-artist">${day.track.artist}</div>
+                    </div>
+                  </div>`
+                : `<div class="track-artist">${
+                    day.status === "locked"
+                      ? "Future date — cannot open yet"
+                      : "Click to discover &amp; play Track"
+                  }</div>`
+            }
+          `;
+
+          btn.addEventListener("click", () => handleDayClick(day.id));
+          gridEl.appendChild(btn);
+        }
+
+        const activeDay = state.days.find((d) => d.id === state.playingDayId);
+        stateEl.innerHTML = `
+          <div class="state-row"><strong>Embed API ready</strong><span>${state.embedReady ? "yes" : "loading..."}</span></div>
+          <div class="state-row"><strong>Playing Calendar Day</strong><span>${activeDay ? `${activeDay.label} — ${activeDay.track.title}` : "none"}</span></div>
+          <div class="state-row"><strong>isPaused</strong><span>${state.playback.isPaused}</span></div>
+          <div class="state-row"><strong>Position / Duration</strong><span>${formatMs(state.playback.positionMs)} / ${formatMs(state.playback.durationMs)}</span></div>
+          <div class="state-row"><strong>End detected</strong><span>${state.playback.endDetected ? "yes" : "no"}</span></div>
+          <div class="state-row"><strong>Last action</strong><span>${state.lastAction}</span></div>
+        `;
+      }
+
+      function handleDayClick(dayId) {
+        const day = state.days.find((d) => d.id === dayId);
+        dispatch({ type: "SELECT_DAY", dayId });
+        if (!day || day.status === "locked") return;
+
+        if (!embedController) {
+          appendLog("Embed controller not ready yet.");
+          return;
+        }
+
+        appendLog(`Calling loadUri("${day.track.uri}") + play()`);
+        embedController.loadUri(day.track.uri);
+        embedController.play();
+      }
+
+      document.getElementById("btn-pause").addEventListener("click", () => {
+        if (embedController) {
+          embedController.pause();
+          dispatch({ type: "MANUAL_PAUSE" });
+          appendLog("Called controller.pause()");
+        }
+      });
+
+      document.getElementById("btn-reset").addEventListener("click", () => {
+        if (embedController) embedController.pause();
+        dispatch({ type: "RESET" });
+        appendLog("Calendar state reset.");
+      });
+
+      document.getElementById("btn-clear-log").addEventListener("click", () => {
+        logEl.textContent = "";
+      });
+
+      window.onSpotifyIframeApiReady = (IFrameAPI) => {
+        const element = document.getElementById("spotify-embed");
+        const options = {
+          width: "100%",
+          height: "152",
+          uri: INITIAL_DAYS[0].track.uri,
+        };
+        IFrameAPI.createController(element, options, (controller) => {
+          embedController = controller;
+          dispatch({ type: "EMBED_READY" });
+          appendLog("EmbedController created.");
+
+          controller.addListener("playback_update", (e) => {
+            const data = e?.data || {};
+            appendLog(
+              `playback_update: paused=${data.isPaused} pos=${data.position} dur=${data.duration}`,
+            );
+            dispatch({
+              type: "PLAYBACK_UPDATE",
+              payload: {
+                isPaused: Boolean(data.isPaused),
+                position: Number(data.position || 0),
+                duration: Number(data.duration || 0),
+              },
+            });
+          });
+
+          controller.addListener("ready", () => {
+            appendLog("Embed iframe reported ready.");
+          });
+        });
+      };
+
+      render();
+    </script>
+    <script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
+  </body>
+</html>
