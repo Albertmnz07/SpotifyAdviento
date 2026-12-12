@@ -38,6 +38,11 @@ description = "Copy static assets and compile frontend TypeScript to ES modules"
 dir = "apps/frontend"
 run = "npm run build"
 
+[tasks."frontend:test"]
+description = "Build frontend and run its unit tests"
+dir = "apps/frontend"
+run = "npm test"
+
 [tasks."frontend:dev"]
 description = "Watch static assets and compile frontend TypeScript continuously"
 dir = "apps/frontend"
@@ -98,7 +103,7 @@ run = "mise run backend:dev ::: frontend:dev"
 
 [tasks.test]
 description = "Run all tests"
-depends = ["backend:test"]
+depends = ["backend:test", "frontend:test"]
 
 [tasks.fmt]
 description = "Format all code (Rust + Oxc)"

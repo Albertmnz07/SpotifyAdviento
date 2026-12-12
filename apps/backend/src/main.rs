@@ -10,9 +10,11 @@ use spotify_adviento::infrastructure::clock::SystemClock;
 use spotify_adviento::infrastructure::config::AppConfig;
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::build_router;
+use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
 use spotify_adviento::infrastructure::postgres::{
     PostgresCalendarRepository, PostgresHealthCheck, run_migrations,
 };
+use spotify_adviento::infrastructure::spotify::{SpotifyCredentials, SpotifyWebApiCatalog};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -38,11 +40,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock = Arc::new(SystemClock);
     let get_calendar = Arc::new(GetCalendarByShareLink::new(calendar_repo, clock));
 
+    let catalog = SpotifyWebApiCatalog::new(SpotifyCredentials {
+        client_id: config.spotify_client_id.clone(),
+        client_secret: config.spotify_client_secret.clone(),
+    })
+    .into_port();
+
     let app = build_router(
         check_health,
         get_calendar,
         config.static_dir.clone(),
         auth_config,
+        CreatorTrackServices::new(catalog),
     );
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
 

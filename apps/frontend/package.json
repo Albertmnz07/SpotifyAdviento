@@ -8,6 +8,7 @@
     "contracts:check": "node scripts/generate-contracts.mjs --check",
     "build": "node scripts/copy-static.mjs && tsc",
     "dev": "node scripts/dev.mjs",
+    "test": "npm run build && node --test tests",
     "check": "npm run contracts:check && tsc --noEmit"
   },
   "devDependencies": {
