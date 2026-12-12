@@ -83,7 +83,7 @@ fn router_with(services: CreatorTrackServices) -> Router {
     let clock: Arc<dyn Clock> = Arc::new(FixedClock {
         now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
     });
-    let calendars = CalendarServices::new(calendar_repo, clock);
+    let calendars = CalendarServices::new(calendar_repo, Arc::new(common::EmptyCatalog), clock);
     build_router(
         check_health,
         calendars,

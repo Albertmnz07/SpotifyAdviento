@@ -37,16 +37,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let check_health = Arc::new(CheckHealth::new(health_port));
 
     let auth_config = CreatorAuthConfig::new(config.creator_secret.clone(), config.cookie_secure);
-    let calendar_repo: Arc<dyn CalendarRepository> =
-        Arc::new(PostgresCalendarRepository::new(pool));
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let calendars = CalendarServices::new(calendar_repo, clock);
-
     let catalog = SpotifyWebApiCatalog::new(SpotifyCredentials {
         client_id: config.spotify_client_id.clone(),
         client_secret: config.spotify_client_secret.clone(),
     })
     .into_port();
+
+    let calendar_repo: Arc<dyn CalendarRepository> =
+        Arc::new(PostgresCalendarRepository::new(pool));
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let calendars = CalendarServices::new(calendar_repo, Arc::clone(&catalog), clock);
 
     let app = build_router(
         check_health,

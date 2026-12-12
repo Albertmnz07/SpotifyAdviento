@@ -5,7 +5,7 @@ use std::sync::Arc;
 use chrono::{NaiveDate, TimeZone, Utc};
 use uuid::Uuid;
 
-use common::{FixedClock, InMemoryCalendarRepository};
+use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
 use spotify_adviento::application::calendar::{
     DiscoverCalendarDay, DiscoverCalendarDayError, GetCalendarByShareLink,
 };
@@ -46,6 +46,7 @@ fn sample_calendar(
 #[tokio::test]
 async fn discover_calendar_day_allows_out_of_order_discovery_and_persists_across_reads() {
     let share_link = "AbCdEfGhIjKlMnOpQrStUv";
+    let synced_at = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
     let calendar = sample_calendar(
         share_link,
         "Europe/Madrid",
@@ -54,16 +55,19 @@ async fn discover_calendar_day_allows_out_of_order_discovery_and_persists_across
                 date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
                 track: sample_track("4cOdK2wGLETKBW3PvgPWqT", "Day One", "Artist One", true),
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
             StoredCalendarDay {
                 date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
                 track: sample_track("7qiZfU4dY1lWllzX7mPBI3", "Day Two", "Artist Two", true),
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
             StoredCalendarDay {
                 date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
                 track: sample_track("3n3Ppam7vgaVa1iaRUc9Lp", "Day Three", "Artist Three", true),
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
         ],
     );
@@ -75,7 +79,7 @@ async fn discover_calendar_day_allows_out_of_order_discovery_and_persists_across
         now: Utc.with_ymd_and_hms(2026, 12, 2, 10, 0, 0).unwrap(),
     });
     let discover = DiscoverCalendarDay::new(repo.clone(), clock.clone());
-    let get_calendar = GetCalendarByShareLink::new(repo, clock);
+    let get_calendar = GetCalendarByShareLink::new(repo, Arc::new(EmptyCatalog), clock);
 
     // Discover Dec 2 first (out of order while Dec 1 is still available).
     let discovered_two = discover
@@ -128,6 +132,7 @@ async fn discover_calendar_day_allows_out_of_order_discovery_and_persists_across
 #[tokio::test]
 async fn discover_calendar_day_rejects_locked_day_until_iana_timezone_midnight() {
     let share_link = "TimezoneLockShareLink1";
+    let synced_at = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
     let calendar = sample_calendar(
         share_link,
         "Europe/Madrid",
@@ -136,11 +141,13 @@ async fn discover_calendar_day_rejects_locked_day_until_iana_timezone_midnight()
                 date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
                 track: sample_track("4cOdK2wGLETKBW3PvgPWqT", "Day One", "Artist One", true),
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
             StoredCalendarDay {
                 date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
                 track: sample_track("7qiZfU4dY1lWllzX7mPBI3", "Day Two", "Artist Two", true),
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
         ],
     );
@@ -181,6 +188,7 @@ async fn discover_calendar_day_rejects_locked_day_until_iana_timezone_midnight()
 #[tokio::test]
 async fn discover_calendar_day_enforces_exact_validation_precedence() {
     let share_link = "PrecedenceShareLink123";
+    let synced_at = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
     let calendar = sample_calendar(
         share_link,
         "UTC",
@@ -188,6 +196,7 @@ async fn discover_calendar_day_enforces_exact_validation_precedence() {
             date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
             track: sample_track("4cOdK2wGLETKBW3PvgPWqT", "Day Five", "Artist Five", true),
             discovered_at: None,
+            metadata_synced_at: synced_at,
         }],
     );
 

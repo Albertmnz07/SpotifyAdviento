@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use spotify_adviento::application::calendar::{CalendarRepository, CalendarRepositoryError};
 use spotify_adviento::application::clock::Clock;
-use spotify_adviento::domain::calendar::{ShareLink, StoredCalendar};
+use spotify_adviento::domain::calendar::{ShareLink, SpotifyTrackId, StoredCalendar};
 
 pub struct FixedClock {
     pub now: DateTime<Utc>,
@@ -79,6 +79,52 @@ impl CalendarRepository for InMemoryCalendarRepository {
                 && day.discovered_at.is_none()
             {
                 day.discovered_at = Some(Utc::now());
+            }
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn update_track_metadata(
+        &self,
+        spotify_track_id: &SpotifyTrackId,
+        title: &str,
+        artist: &str,
+        cover_url: &str,
+        synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>> {
+        let mut guard = self
+            .calendars
+            .lock()
+            .expect("in-memory repository mutex poisoned");
+        for calendar in guard.values_mut() {
+            for day in &mut calendar.days {
+                if day.track.spotify_track_id == *spotify_track_id {
+                    day.track.title = title.to_string();
+                    day.track.artist = artist.to_string();
+                    day.track.cover_url = cover_url.to_string();
+                    day.track.is_available = true;
+                    day.metadata_synced_at = synced_at;
+                }
+            }
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mark_track_unavailable(
+        &self,
+        spotify_track_id: &SpotifyTrackId,
+        synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>> {
+        let mut guard = self
+            .calendars
+            .lock()
+            .expect("in-memory repository mutex poisoned");
+        for calendar in guard.values_mut() {
+            for day in &mut calendar.days {
+                if day.track.spotify_track_id == *spotify_track_id {
+                    day.track.is_available = false;
+                    day.metadata_synced_at = synced_at;
+                }
             }
         }
         Box::pin(async { Ok(()) })

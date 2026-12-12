@@ -70,6 +70,7 @@ struct CalendarDayTrackRow {
     title: String,
     artist: String,
     cover_url: String,
+    metadata_synced_at: DateTime<Utc>,
     is_available: bool,
 }
 
@@ -102,7 +103,7 @@ impl CalendarRepository for PostgresCalendarRepository {
 
             let day_rows = sqlx::query_as::<_, CalendarDayTrackRow>(
                 "SELECT cd.day_date, cd.discovered_at, t.spotify_track_id, t.title, t.artist, \
-                        t.cover_url, t.is_available \
+                        t.cover_url, t.metadata_synced_at, t.is_available \
                  FROM calendar_days cd \
                  INNER JOIN tracks t ON t.spotify_track_id = cd.spotify_track_id \
                  WHERE cd.calendar_id = $1 \
@@ -135,6 +136,7 @@ impl CalendarRepository for PostgresCalendarRepository {
                 days.push(StoredCalendarDay {
                     date: row.day_date,
                     discovered_at: row.discovered_at,
+                    metadata_synced_at: row.metadata_synced_at,
                     track: Track {
                         spotify_track_id,
                         title: row.title,
@@ -170,6 +172,58 @@ impl CalendarRepository for PostgresCalendarRepository {
             )
             .bind(calendar_id)
             .bind(date)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))
+        })
+    }
+
+    fn update_track_metadata(
+        &self,
+        spotify_track_id: &SpotifyTrackId,
+        title: &str,
+        artist: &str,
+        cover_url: &str,
+        synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>> {
+        let track_id = spotify_track_id.as_str().to_string();
+        let title = title.to_string();
+        let artist = artist.to_string();
+        let cover_url = cover_url.to_string();
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE tracks \
+                 SET title = $2, artist = $3, cover_url = $4, is_available = TRUE, \
+                     metadata_synced_at = $5 \
+                 WHERE spotify_track_id = $1",
+            )
+            .bind(&track_id)
+            .bind(&title)
+            .bind(&artist)
+            .bind(&cover_url)
+            .bind(synced_at)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))
+        })
+    }
+
+    fn mark_track_unavailable(
+        &self,
+        spotify_track_id: &SpotifyTrackId,
+        synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>> {
+        let track_id = spotify_track_id.as_str().to_string();
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE tracks \
+                 SET is_available = FALSE, metadata_synced_at = $2 \
+                 WHERE spotify_track_id = $1",
+            )
+            .bind(&track_id)
+            .bind(synced_at)
             .execute(&self.pool)
             .await
             .map(|_| ())

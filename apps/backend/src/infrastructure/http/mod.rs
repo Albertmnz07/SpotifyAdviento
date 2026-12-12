@@ -21,6 +21,7 @@ use crate::application::calendar::{
     GetCalendarError,
 };
 use crate::application::clock::Clock;
+use crate::application::creator_tracks::SpotifyCatalogPort;
 use crate::application::health::{CheckHealth, HealthCheckError};
 use crate::domain::HealthStatus;
 use crate::domain::calendar::{CalendarDayView, CalendarView, Track};
@@ -40,10 +41,15 @@ pub struct CalendarServices {
 }
 
 impl CalendarServices {
-    pub fn new(repository: Arc<dyn CalendarRepository>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        repository: Arc<dyn CalendarRepository>,
+        catalog: Arc<dyn SpotifyCatalogPort>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
             get_calendar: Arc::new(GetCalendarByShareLink::new(
                 Arc::clone(&repository),
+                catalog,
                 Arc::clone(&clock),
             )),
             discover_calendar_day: Arc::new(DiscoverCalendarDay::new(repository, clock)),
