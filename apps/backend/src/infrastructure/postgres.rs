@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -174,6 +175,79 @@ impl CalendarRepository for PostgresCalendarRepository {
             .await
             .map(|_| ())
             .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))
+        })
+    }
+
+    fn save_calendar<'a>(
+        &'a self,
+        calendar: &'a StoredCalendar,
+        metadata_synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))?;
+
+            let mut seen_tracks = HashSet::new();
+            for day in &calendar.days {
+                let track_id = day.track.spotify_track_id.as_str();
+                if !seen_tracks.insert(track_id) {
+                    continue;
+                }
+                sqlx::query(
+                    "INSERT INTO tracks (spotify_track_id, title, artist, cover_url, metadata_synced_at, is_available) \
+                     VALUES ($1, $2, $3, $4, $5, TRUE) \
+                     ON CONFLICT (spotify_track_id) DO UPDATE SET \
+                         title = EXCLUDED.title, \
+                         artist = EXCLUDED.artist, \
+                         cover_url = EXCLUDED.cover_url, \
+                         metadata_synced_at = EXCLUDED.metadata_synced_at, \
+                         is_available = TRUE",
+                )
+                .bind(track_id)
+                .bind(&day.track.title)
+                .bind(&day.track.artist)
+                .bind(&day.track.cover_url)
+                .bind(metadata_synced_at)
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))?;
+            }
+
+            sqlx::query(
+                "INSERT INTO calendars (id, share_token, title, timezone, start_date, end_date) \
+                 VALUES ($1, $2, $3, $4, $5, $6)",
+            )
+            .bind(calendar.id)
+            .bind(calendar.share_link.as_str())
+            .bind(calendar.title.as_str())
+            .bind(calendar.timezone.as_str())
+            .bind(calendar.start_date)
+            .bind(calendar.end_date)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))?;
+
+            for day in &calendar.days {
+                sqlx::query(
+                    "INSERT INTO calendar_days (calendar_id, day_date, spotify_track_id, discovered_at) \
+                     VALUES ($1, $2, $3, NULL)",
+                )
+                .bind(calendar.id)
+                .bind(day.date)
+                .bind(day.track.spotify_track_id.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))?;
+            }
+
+            tx.commit()
+                .await
+                .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))?;
+
+            Ok(())
         })
     }
 }

@@ -129,11 +129,11 @@ impl TrackCache {
         Self(TtlCache::new(ttl, max_entries))
     }
 
-    fn get(&self, id: &SpotifyTrackId) -> Option<CreatorTrack> {
+    pub fn get(&self, id: &SpotifyTrackId) -> Option<CreatorTrack> {
         self.0.get(id.as_str())
     }
 
-    fn put(&self, track: &CreatorTrack) {
+    pub fn put(&self, track: &CreatorTrack) {
         self.0
             .insert(track.spotify_track_id.as_str().to_string(), track.clone());
     }

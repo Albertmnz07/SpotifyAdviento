@@ -9,7 +9,10 @@ use uuid::Uuid;
 use common::FixedClock;
 use spotify_adviento::application::calendar::{CalendarRepository, DiscoverCalendarDay};
 use spotify_adviento::application::clock::Clock;
-use spotify_adviento::domain::calendar::ShareLink;
+use spotify_adviento::domain::calendar::{
+    CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
+    Track,
+};
 use spotify_adviento::infrastructure::postgres::{PostgresCalendarRepository, run_migrations};
 
 fn test_database_url() -> String {
@@ -405,6 +408,191 @@ async fn postgres_discovery_is_idempotent_under_repeated_and_concurrent_mutation
     sqlx::query("DELETE FROM tracks WHERE spotify_track_id IN ($1, $2)")
         .bind(&track_1)
         .bind(&track_2)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn postgres_save_calendar_persists_tracks_upsert_calendar_and_days_in_one_transaction() {
+    let pool = setup_pool().await;
+    let repo = PostgresCalendarRepository::new(pool.clone());
+
+    let existing_track_id = unique_22_char_id("exst");
+    let fresh_track_id = unique_22_char_id("frsh");
+    let share_token = unique_22_char_id("pub1");
+    let old_synced_at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let new_synced_at = Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap();
+
+    // Seed an existing stale unavailable track to verify ON CONFLICT DO UPDATE resets is_available = TRUE.
+    sqlx::query(
+        "INSERT INTO tracks (spotify_track_id, title, artist, cover_url, metadata_synced_at, is_available) \
+         VALUES ($1, 'Old Title', 'Old Artist', 'https://i.scdn.co/image/old', $2, FALSE)",
+    )
+    .bind(&existing_track_id)
+    .bind(old_synced_at)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let day_1 = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+    let day_2 = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    let day_3 = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+
+    let existing_track = Track {
+        spotify_track_id: SpotifyTrackId::parse(&existing_track_id).unwrap(),
+        title: "Refreshed Title".to_string(),
+        artist: "Refreshed Artist".to_string(),
+        cover_url: "https://i.scdn.co/image/refreshed".to_string(),
+        is_available: true,
+    };
+    let fresh_track = Track {
+        spotify_track_id: SpotifyTrackId::parse(&fresh_track_id).unwrap(),
+        title: "Fresh Track".to_string(),
+        artist: "Fresh Artist".to_string(),
+        cover_url: "https://i.scdn.co/image/fresh".to_string(),
+        is_available: true,
+    };
+
+    let calendar_id = Uuid::new_v4();
+    let calendar = StoredCalendar {
+        id: calendar_id,
+        share_link: ShareLink::parse(&share_token).unwrap(),
+        title: CalendarTitle::parse_or_default(Some("New Year Mix")).unwrap(),
+        timezone: CalendarTimezone::parse("Europe/Madrid").unwrap(),
+        start_date: day_1,
+        end_date: day_3,
+        days: vec![
+            StoredCalendarDay {
+                date: day_1,
+                track: existing_track.clone(),
+                discovered_at: None,
+            },
+            StoredCalendarDay {
+                date: day_2,
+                track: fresh_track.clone(),
+                discovered_at: None,
+            },
+            // Duplicate track across days must persist cleanly.
+            StoredCalendarDay {
+                date: day_3,
+                track: existing_track.clone(),
+                discovered_at: None,
+            },
+        ],
+    };
+
+    repo.save_calendar(&calendar, new_synced_at)
+        .await
+        .expect("single-transaction save_calendar must succeed");
+
+    let loaded = repo
+        .find_by_share_link(&calendar.share_link)
+        .await
+        .unwrap()
+        .expect("published calendar must be loadable");
+
+    assert_eq!(loaded, calendar);
+
+    let synced_at_in_db: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT metadata_synced_at FROM tracks WHERE spotify_track_id = $1")
+            .bind(&existing_track_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(synced_at_in_db, new_synced_at);
+
+    sqlx::query("DELETE FROM calendars WHERE id = $1")
+        .bind(calendar_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM tracks WHERE spotify_track_id IN ($1, $2)")
+        .bind(&existing_track_id)
+        .bind(&fresh_track_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn postgres_save_calendar_rolls_back_atomically_on_constraint_failure() {
+    let pool = setup_pool().await;
+    let repo = PostgresCalendarRepository::new(pool.clone());
+
+    let share_token = unique_22_char_id("atom");
+    let first_track_id = unique_22_char_id("atm1");
+    let rollback_track_id = unique_22_char_id("atm2");
+    let synced_at = Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap();
+    let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+
+    let first_calendar = StoredCalendar {
+        id: Uuid::new_v4(),
+        share_link: ShareLink::parse(&share_token).unwrap(),
+        title: CalendarTitle::parse_or_default(Some("First")).unwrap(),
+        timezone: CalendarTimezone::parse("UTC").unwrap(),
+        start_date: day,
+        end_date: day,
+        days: vec![StoredCalendarDay {
+            date: day,
+            track: Track {
+                spotify_track_id: SpotifyTrackId::parse(&first_track_id).unwrap(),
+                title: "First Track".to_string(),
+                artist: "First Artist".to_string(),
+                cover_url: "https://i.scdn.co/image/first".to_string(),
+                is_available: true,
+            },
+            discovered_at: None,
+        }],
+    };
+    repo.save_calendar(&first_calendar, synced_at)
+        .await
+        .expect("first calendar publish must succeed");
+
+    // Second calendar collides on UNIQUE(share_token) after upserting a brand-new track.
+    let colliding_calendar = StoredCalendar {
+        id: Uuid::new_v4(),
+        share_link: ShareLink::parse(&share_token).unwrap(),
+        title: CalendarTitle::parse_or_default(Some("Colliding")).unwrap(),
+        timezone: CalendarTimezone::parse("UTC").unwrap(),
+        start_date: day,
+        end_date: day,
+        days: vec![StoredCalendarDay {
+            date: day,
+            track: Track {
+                spotify_track_id: SpotifyTrackId::parse(&rollback_track_id).unwrap(),
+                title: "Should Roll Back".to_string(),
+                artist: "Rollback Artist".to_string(),
+                cover_url: "https://i.scdn.co/image/rollback".to_string(),
+                is_available: true,
+            },
+            discovered_at: None,
+        }],
+    };
+    let err = repo.save_calendar(&colliding_calendar, synced_at).await;
+    assert!(
+        err.is_err(),
+        "duplicate share_token must fail save_calendar"
+    );
+
+    let orphaned_tracks: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tracks WHERE spotify_track_id = $1")
+            .bind(&rollback_track_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        orphaned_tracks, 0,
+        "failed single-transaction publish must roll back track inserts"
+    );
+
+    sqlx::query("DELETE FROM calendars WHERE id = $1")
+        .bind(first_calendar.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM tracks WHERE spotify_track_id = $1")
+        .bind(&first_track_id)
         .execute(&pool)
         .await
         .unwrap();

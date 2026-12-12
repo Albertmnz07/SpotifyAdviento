@@ -3,7 +3,9 @@ use chrono_tz::Tz;
 use uuid::Uuid;
 
 pub const DEFAULT_CALENDAR_TITLE: &str = "Spotify Advent";
+pub const DEFAULT_CALENDAR_TIMEZONE: &str = "Europe/Madrid";
 pub const MAX_CALENDAR_TITLE_CHARS: usize = 80;
+pub const MAX_CALENDAR_DAYS: usize = 31;
 pub const SHARE_LINK_LENGTH: usize = 22;
 pub const SPOTIFY_TRACK_ID_LENGTH: usize = 22;
 
@@ -14,6 +16,8 @@ pub enum DomainError {
     InvalidTitle,
     InvalidTimezone,
     InvalidDate,
+    InvalidDateRange,
+    InvalidCalendarDays,
 }
 
 pub fn parse_calendar_date(raw: &str) -> Result<NaiveDate, DomainError> {
@@ -108,6 +112,13 @@ impl CalendarTimezone {
             .map_err(|_| DomainError::InvalidTimezone)
     }
 
+    pub fn parse_or_default(raw: Option<&str>) -> Result<Self, DomainError> {
+        match raw {
+            None => Self::parse(DEFAULT_CALENDAR_TIMEZONE),
+            Some(value) => Self::parse(value),
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         self.0.name()
     }
@@ -115,6 +126,58 @@ impl CalendarTimezone {
     pub fn current_date(&self, now_utc: DateTime<Utc>) -> NaiveDate {
         now_utc.with_timezone(&self.0).date_naive()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarDateRange {
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+}
+
+impl CalendarDateRange {
+    pub fn new(start_date: NaiveDate, end_date: NaiveDate) -> Result<Self, DomainError> {
+        let span = (end_date - start_date).num_days();
+        if span < 0 || span >= MAX_CALENDAR_DAYS as i64 {
+            return Err(DomainError::InvalidDateRange);
+        }
+        Ok(Self {
+            start_date,
+            end_date,
+        })
+    }
+
+    pub fn day_count(&self) -> usize {
+        ((self.end_date - self.start_date).num_days() + 1) as usize
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarDayAssignment {
+    pub date: NaiveDate,
+    pub spotify_track_id: SpotifyTrackId,
+}
+
+pub fn validate_day_assignments(
+    range: CalendarDateRange,
+    mut assignments: Vec<CalendarDayAssignment>,
+) -> Result<Vec<CalendarDayAssignment>, DomainError> {
+    if assignments.len() != range.day_count() {
+        return Err(DomainError::InvalidCalendarDays);
+    }
+
+    assignments.sort_by_key(|item| item.date);
+
+    for (offset, item) in assignments.iter().enumerate() {
+        let expected = range
+            .start_date
+            .checked_add_days(chrono::Days::new(offset as u64))
+            .ok_or(DomainError::InvalidDateRange)?;
+        if item.date != expected {
+            return Err(DomainError::InvalidCalendarDays);
+        }
+    }
+
+    Ok(assignments)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

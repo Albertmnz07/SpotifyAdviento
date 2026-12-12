@@ -83,6 +83,27 @@ impl CalendarRepository for InMemoryCalendarRepository {
         }
         Box::pin(async { Ok(()) })
     }
+
+    fn save_calendar<'a>(
+        &'a self,
+        calendar: &'a StoredCalendar,
+        _metadata_synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + 'a>> {
+        let mut guard = self
+            .calendars
+            .lock()
+            .expect("in-memory repository mutex poisoned");
+        let token = calendar.share_link.as_str().to_string();
+        if guard.contains_key(&token) {
+            return Box::pin(async {
+                Err(CalendarRepositoryError::Storage(
+                    "duplicate share_token".to_string(),
+                ))
+            });
+        }
+        guard.insert(token, calendar.clone());
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// Catalog that never finds anything; for tests that do not exercise Spotify.

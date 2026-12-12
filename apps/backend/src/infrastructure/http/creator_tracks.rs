@@ -27,7 +27,10 @@ pub struct CreatorTrackServices {
 
 impl CreatorTrackServices {
     pub fn new(catalog: Arc<dyn SpotifyCatalogPort>) -> Self {
-        let cache = Arc::new(TrackCache::default());
+        Self::with_cache(catalog, Arc::new(TrackCache::default()))
+    }
+
+    pub fn with_cache(catalog: Arc<dyn SpotifyCatalogPort>, cache: Arc<TrackCache>) -> Self {
         Self {
             search: Arc::new(SearchCreatorTracks::with_defaults(
                 Arc::clone(&catalog),

@@ -3,8 +3,8 @@ import type {
   CreatorSessionLoginRequest,
   CreatorSessionResponse,
 } from "./contracts/api.js";
+import { renderCreatorEditor } from "./creator-editor.js";
 import { createElement } from "./dom.js";
-import { createTrackSearch } from "./track-search.js";
 
 async function fetchSessionStatus(): Promise<boolean> {
   const response = await fetch("/api/creator/session", {
@@ -184,58 +184,17 @@ function renderLoginPrompt(container: HTMLElement, initialNotice?: string): void
 }
 
 function renderAuthenticatedWorkspace(container: HTMLElement): void {
-  const card = createElement("section", "shell-card");
-
-  const headerRow = createElement("div", "workspace-header");
-  const headingGroup = createElement("div", "workspace-heading");
-  headingGroup.append(
-    createElement("p", "shell-kicker", "Creator Workspace"),
-    createElement("h1", "shell-title", "Create a Musical Advent Calendar"),
-  );
-
-  const logoutButton = createElement("button", "btn-secondary", "Log out");
-  logoutButton.type = "button";
-  headerRow.append(headingGroup, logoutButton);
-
-  const description = createElement(
-    "p",
-    "shell-description",
-    "You are signed in as Creator. Curate a contiguous 1–31 day Calendar and publish a Share Link.",
-  );
-
-  const statusNote = createElement(
-    "p",
-    "shell-meta",
-    "Session active (7-day HTTP-only cookie). Reloading this page keeps you signed in.",
-  );
-
-  const errorBanner = createElement("p", "auth-error");
-  errorBanner.setAttribute("role", "alert");
-  errorBanner.hidden = true;
-
-  const trackSearch = createTrackSearch(() => {
-    renderLoginPrompt(container, "Your Creator session expired. Please sign in again.");
-  });
-
-  card.append(headerRow, description, trackSearch.element, errorBanner, statusNote);
-  container.replaceChildren(card);
-
-  logoutButton.addEventListener("click", () => {
-    logoutButton.disabled = true;
-    logoutButton.textContent = "Logging out...";
-    errorBanner.hidden = true;
-
-    void submitLogout().then((ok) => {
+  renderCreatorEditor(container, {
+    onLogout: async () => {
+      const ok = await submitLogout();
       if (ok) {
         renderLoginPrompt(container);
-        return;
       }
-
-      logoutButton.disabled = false;
-      logoutButton.textContent = "Log out";
-      errorBanner.textContent = "Could not log out right now. Please try again.";
-      errorBanner.hidden = false;
-    });
+      return ok;
+    },
+    onUnauthorized: () => {
+      renderLoginPrompt(container, "Your Creator session expired. Please sign in again.");
+    },
   });
 }
 
