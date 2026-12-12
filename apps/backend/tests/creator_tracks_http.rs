@@ -17,17 +17,18 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
-use common::{FixedClock, InMemoryCalendarRepository};
-use spotify_adviento::application::calendar::CalendarRepository;
+use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
+use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::{
-    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort,
+    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort, TrackCache,
 };
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::SpotifyTrackId;
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
 use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
+use spotify_adviento::infrastructure::share_link::CsprngShareLinkGenerator;
 
 const SECRET: &str = "super-secret-creator-key";
 const ID_A: &str = "4uLU6hMCjMI75M1A2tKUQC";
@@ -83,7 +84,13 @@ fn router_with(services: CreatorTrackServices) -> Router {
     let clock: Arc<dyn Clock> = Arc::new(FixedClock {
         now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
     });
-    let calendars = CalendarServices::new(calendar_repo, clock);
+    let calendars = CalendarServices::new(
+        calendar_repo,
+        clock,
+        Arc::new(EmptyCatalog),
+        Arc::new(TrackCache::default()),
+        Arc::new(CsprngShareLinkGenerator) as Arc<dyn ShareLinkGenerator>,
+    );
     build_router(
         check_health,
         calendars,

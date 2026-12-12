@@ -86,6 +86,30 @@ impl ApiErrorResponse {
         Self::new(StatusCode::NOT_FOUND, ApiErrorCode::NotFound, message)
     }
 
+    pub fn validation_failed(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ApiErrorCode::ValidationFailed,
+            message,
+        )
+    }
+
+    pub fn track_unresolvable(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ApiErrorCode::TrackUnresolvable,
+            message,
+        )
+    }
+
+    pub fn spotify_upstream_error(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::BAD_GATEWAY,
+            ApiErrorCode::SpotifyUpstreamError,
+            message,
+        )
+    }
+
     pub fn internal_error(message: impl Into<String>) -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

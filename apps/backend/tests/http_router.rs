@@ -17,8 +17,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
-use spotify_adviento::application::calendar::CalendarRepository;
+use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
+use spotify_adviento::application::creator_tracks::TrackCache;
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::{
     CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
@@ -27,6 +28,7 @@ use spotify_adviento::domain::calendar::{
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
 use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
+use spotify_adviento::infrastructure::share_link::CsprngShareLinkGenerator;
 
 struct FakeHealthCheck {
     healthy: bool,
@@ -68,7 +70,13 @@ fn build_test_router_with_auth(
     let clock: Arc<dyn Clock> = Arc::new(FixedClock {
         now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
     });
-    let calendars = CalendarServices::new(calendar_repo, clock);
+    let calendars = CalendarServices::new(
+        calendar_repo,
+        clock,
+        Arc::new(EmptyCatalog),
+        Arc::new(TrackCache::default()),
+        Arc::new(CsprngShareLinkGenerator) as Arc<dyn ShareLinkGenerator>,
+    );
     build_router(
         check_health,
         calendars,
@@ -86,7 +94,13 @@ fn build_test_router_with_calendar(
 ) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck { healthy })));
     let clock: Arc<dyn Clock> = Arc::new(FixedClock { now });
-    let calendars = CalendarServices::new(calendar_repo, clock);
+    let calendars = CalendarServices::new(
+        calendar_repo,
+        clock,
+        Arc::new(EmptyCatalog),
+        Arc::new(TrackCache::default()),
+        Arc::new(CsprngShareLinkGenerator) as Arc<dyn ShareLinkGenerator>,
+    );
     build_router(
         check_health,
         calendars,
@@ -766,10 +780,10 @@ async fn protected_creator_routes_require_valid_session_cookie() {
     assert_eq!(login_status, StatusCode::OK);
     let cookie_pair = extract_session_cookie_pair(&login_headers);
 
-    // Authenticated request passes the auth middleware (reaches 404 for routes not built yet)
+    // Authenticated request passes the auth middleware (reaches 404 for unknown creator routes)
     let auth_req = Request::builder()
         .method("GET")
-        .uri("/api/creator/calendars")
+        .uri("/api/creator/unknown-route")
         .header(header::COOKIE, cookie_pair)
         .body(Body::empty())
         .unwrap();

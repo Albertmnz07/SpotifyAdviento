@@ -89,8 +89,14 @@ export async function fetchTrack(
   return getJson<CreatorTrack>(`/api/creator/tracks/${encodeURIComponent(id)}`, signal);
 }
 
-function renderTrackItem(track: CreatorTrack): HTMLLIElement {
-  const item = createElement("li", "track-result");
+function renderTrackItem(
+  track: CreatorTrack,
+  onSelectTrack?: (track: CreatorTrack) => void,
+): HTMLLIElement {
+  const item = createElement(
+    "li",
+    onSelectTrack ? "track-result track-result-selectable" : "track-result",
+  );
 
   const cover = createElement("img", "track-cover");
   cover.src = track.cover_url;
@@ -107,19 +113,37 @@ function renderTrackItem(track: CreatorTrack): HTMLLIElement {
     createElement("p", "track-album", track.album),
   );
 
-  item.append(cover, text);
+  if (onSelectTrack) {
+    const button = createElement("button", "track-result-button");
+    button.type = "button";
+    const selectHint = createElement("span", "track-select-pill", "Assign");
+    button.append(cover, text, selectHint);
+    button.addEventListener("click", () => {
+      onSelectTrack(track);
+    });
+    item.append(button);
+  } else {
+    item.append(cover, text);
+  }
   return item;
+}
+
+export interface TrackSearchOptions {
+  onUnauthorized: () => void;
+  onSelectTrack?: (track: CreatorTrack) => void;
 }
 
 export interface TrackSearchHandle {
   element: HTMLElement;
+  focusInput: () => void;
 }
 
 /**
  * Hybrid search-or-link input: free text is searched (debounced); Spotify track
  * URLs/URIs are resolved directly; other Spotify links are rejected client-side.
  */
-export function createTrackSearch(onUnauthorized: () => void): TrackSearchHandle {
+export function createTrackSearch(options: TrackSearchOptions): TrackSearchHandle {
+  const { onUnauthorized, onSelectTrack } = options;
   const section = createElement("section", "track-search");
 
   const field = createElement("div", "auth-field");
@@ -169,7 +193,7 @@ export function createTrackSearch(onUnauthorized: () => void): TrackSearchHandle
   }
 
   function showTracks(tracks: CreatorTrack[]): void {
-    results.replaceChildren(...tracks.map(renderTrackItem));
+    results.replaceChildren(...tracks.map((track) => renderTrackItem(track, onSelectTrack)));
     status.textContent =
       tracks.length === 0
         ? "No tracks found. Try different words or paste a Spotify track link."
@@ -246,5 +270,10 @@ export function createTrackSearch(onUnauthorized: () => void): TrackSearchHandle
     void run();
   });
 
-  return { element: section };
+  return {
+    element: section,
+    focusInput: () => {
+      input.focus();
+    },
+  };
 }

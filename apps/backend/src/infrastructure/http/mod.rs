@@ -6,21 +6,24 @@ pub mod rate_limit;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRef, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::application::calendar::{
     CalendarRepository, DiscoverCalendarDay, DiscoverCalendarDayError, GetCalendarByShareLink,
-    GetCalendarError,
+    GetCalendarError, PublishCalendar, PublishCalendarDayInput, PublishCalendarError,
+    PublishCalendarInput, ShareLinkGenerator,
 };
 use crate::application::clock::Clock;
+use crate::application::creator_tracks::{SpotifyCatalogPort, TrackCache};
 use crate::application::health::{CheckHealth, HealthCheckError};
 use crate::domain::HealthStatus;
 use crate::domain::calendar::{CalendarDayView, CalendarView, Track};
@@ -37,16 +40,33 @@ use crate::infrastructure::http::error::ApiErrorResponse;
 pub struct CalendarServices {
     pub get_calendar: Arc<GetCalendarByShareLink>,
     pub discover_calendar_day: Arc<DiscoverCalendarDay>,
+    pub publish_calendar: Arc<PublishCalendar>,
 }
 
 impl CalendarServices {
-    pub fn new(repository: Arc<dyn CalendarRepository>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        repository: Arc<dyn CalendarRepository>,
+        clock: Arc<dyn Clock>,
+        catalog: Arc<dyn SpotifyCatalogPort>,
+        tracks_cache: Arc<TrackCache>,
+        share_link_generator: Arc<dyn ShareLinkGenerator>,
+    ) -> Self {
         Self {
             get_calendar: Arc::new(GetCalendarByShareLink::new(
                 Arc::clone(&repository),
                 Arc::clone(&clock),
             )),
-            discover_calendar_day: Arc::new(DiscoverCalendarDay::new(repository, clock)),
+            discover_calendar_day: Arc::new(DiscoverCalendarDay::new(
+                Arc::clone(&repository),
+                Arc::clone(&clock),
+            )),
+            publish_calendar: Arc::new(PublishCalendar::new(
+                repository,
+                catalog,
+                tracks_cache,
+                clock,
+                share_link_generator,
+            )),
         }
     }
 }
@@ -141,6 +161,37 @@ impl From<CalendarView> for CalendarResponseDto {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishCalendarDayDto {
+    date: String,
+    spotify_track_id: String,
+}
+
+fn deserialize_non_null_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishCalendarRequestDto {
+    title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_non_null_string")]
+    timezone: Option<String>,
+    start_date: String,
+    end_date: String,
+    days: Vec<PublishCalendarDayDto>,
+}
+
+#[derive(Debug, Serialize)]
+struct PublishCalendarResponseDto {
+    share_token: String,
+    share_path: String,
+}
+
 pub fn build_router(
     check_health: Arc<CheckHealth>,
     calendars: CalendarServices,
@@ -164,13 +215,13 @@ pub fn build_router(
             rate_limit_creator_tracks,
         ));
 
-    let protected_creator_router =
-        track_router
-            .fallback(api_not_found)
-            .layer(middleware::from_fn_with_state(
-                state.clone(),
-                require_creator_session,
-            ));
+    let protected_creator_router = track_router
+        .route("/calendars", post(publish_calendar_handler))
+        .fallback(api_not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_creator_session,
+        ));
 
     let creator_router = Router::new()
         .route(
@@ -270,6 +321,76 @@ async fn discover_calendar_day_handler(
         Err(DiscoverCalendarDayError::Repository(reason)) => {
             tracing::error!(error = %reason, "failed to discover calendar day");
             ApiErrorResponse::internal_error("Failed to discover calendar day").into_response()
+        }
+    }
+}
+
+async fn publish_calendar_handler(
+    State(state): State<AppState>,
+    payload: Result<Json<PublishCalendarRequestDto>, JsonRejection>,
+) -> Response {
+    let Ok(Json(dto)) = payload else {
+        return ApiErrorResponse::invalid_request("Request body must be valid JSON")
+            .into_response();
+    };
+
+    let input = PublishCalendarInput {
+        title: dto.title,
+        timezone: dto.timezone,
+        start_date: dto.start_date,
+        end_date: dto.end_date,
+        days: dto
+            .days
+            .into_iter()
+            .map(|day| PublishCalendarDayInput {
+                date: day.date,
+                spotify_track_id: day.spotify_track_id,
+            })
+            .collect(),
+    };
+
+    match state.calendars.publish_calendar.execute(input).await {
+        Ok(share_link) => {
+            let token = share_link.as_str().to_string();
+            let location = format!("/api/calendars/{token}");
+            let share_path = format!("/c/{token}");
+            let mut response = (
+                StatusCode::CREATED,
+                Json(PublishCalendarResponseDto {
+                    share_token: token,
+                    share_path,
+                }),
+            )
+                .into_response();
+            if let Ok(value) = HeaderValue::from_str(&location) {
+                response.headers_mut().insert(header::LOCATION, value);
+            }
+            response
+        }
+        Err(PublishCalendarError::ValidationFailed(message)) => {
+            ApiErrorResponse::validation_failed(message).into_response()
+        }
+        Err(PublishCalendarError::TrackUnresolvable(message)) => {
+            ApiErrorResponse::track_unresolvable(message).into_response()
+        }
+        Err(PublishCalendarError::RateLimited { retry_after_secs }) => {
+            let mut response =
+                ApiErrorResponse::rate_limited("Spotify is rate limiting requests").into_response();
+            if let Some(secs) = retry_after_secs
+                && let Ok(value) = HeaderValue::from_str(&secs.to_string())
+            {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+            response
+        }
+        Err(PublishCalendarError::SpotifyUpstream(reason)) => {
+            tracing::error!(error = %reason, "spotify upstream failure during calendar publish");
+            ApiErrorResponse::spotify_upstream_error("Spotify is temporarily unavailable")
+                .into_response()
+        }
+        Err(PublishCalendarError::Repository(reason)) => {
+            tracing::error!(error = %reason, "failed to persist published calendar");
+            ApiErrorResponse::internal_error("Failed to publish calendar").into_response()
         }
     }
 }
