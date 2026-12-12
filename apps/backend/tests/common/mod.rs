@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Mutex;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
+use uuid::Uuid;
 
 use spotify_adviento::application::calendar::{CalendarRepository, CalendarRepositoryError};
 use spotify_adviento::application::clock::Clock;
@@ -19,14 +21,14 @@ impl Clock for FixedClock {
 }
 
 pub struct InMemoryCalendarRepository {
-    calendars: HashMap<String, StoredCalendar>,
+    calendars: Mutex<HashMap<String, StoredCalendar>>,
 }
 
 impl InMemoryCalendarRepository {
     #[allow(dead_code)]
     pub fn empty() -> Self {
         Self {
-            calendars: HashMap::new(),
+            calendars: Mutex::new(HashMap::new()),
         }
     }
 
@@ -35,7 +37,9 @@ impl InMemoryCalendarRepository {
             .into_iter()
             .map(|c| (c.share_link.as_str().to_string(), c))
             .collect();
-        Self { calendars }
+        Self {
+            calendars: Mutex::new(calendars),
+        }
     }
 }
 
@@ -50,7 +54,32 @@ impl CalendarRepository for InMemoryCalendarRepository {
                 + '_,
         >,
     > {
-        let found = self.calendars.get(share_link.as_str()).cloned();
+        let found = self
+            .calendars
+            .lock()
+            .expect("in-memory repository mutex poisoned")
+            .get(share_link.as_str())
+            .cloned();
         Box::pin(async move { Ok(found) })
+    }
+
+    fn mark_day_discovered(
+        &self,
+        calendar_id: Uuid,
+        date: NaiveDate,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>> {
+        let mut guard = self
+            .calendars
+            .lock()
+            .expect("in-memory repository mutex poisoned");
+        for calendar in guard.values_mut() {
+            if calendar.id == calendar_id
+                && let Some(day) = calendar.days.iter_mut().find(|d| d.date == date)
+                && day.discovered_at.is_none()
+            {
+                day.discovered_at = Some(Utc::now());
+            }
+        }
+        Box::pin(async { Ok(()) })
     }
 }

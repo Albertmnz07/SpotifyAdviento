@@ -1,10 +1,21 @@
+use std::sync::Arc;
+
 use chrono::{NaiveDate, TimeZone, Utc};
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
-use spotify_adviento::application::calendar::CalendarRepository;
+use spotify_adviento::application::calendar::{CalendarRepository, DiscoverCalendarDay};
+use spotify_adviento::application::clock::Clock;
 use spotify_adviento::domain::calendar::ShareLink;
 use spotify_adviento::infrastructure::postgres::{PostgresCalendarRepository, run_migrations};
+
+struct FixedClock(chrono::DateTime<Utc>);
+
+impl Clock for FixedClock {
+    fn now_utc(&self) -> chrono::DateTime<Utc> {
+        self.0
+    }
+}
 
 fn test_database_url() -> String {
     if dotenvy::dotenv().is_err() {
@@ -276,6 +287,129 @@ async fn postgres_schema_enforces_check_unique_and_foreign_key_constraints() {
 
     sqlx::query("DELETE FROM calendars WHERE id = $1")
         .bind(first_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn postgres_discovery_is_idempotent_under_repeated_and_concurrent_mutations() {
+    let pool = setup_pool().await;
+    let repo: Arc<dyn CalendarRepository> = Arc::new(PostgresCalendarRepository::new(pool.clone()));
+
+    let calendar_id = Uuid::new_v4();
+    let share_token = unique_22_char_id("disc");
+    let track_1 = unique_22_char_id("dtrk1");
+    let track_2 = unique_22_char_id("dtrk2");
+    let synced_at = Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap();
+    let day_1 = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let day_2 = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+
+    sqlx::query(
+        "INSERT INTO tracks (spotify_track_id, title, artist, cover_url, metadata_synced_at) \
+         VALUES ($1, 'Track One', 'Artist One', 'https://i.scdn.co/image/one', $3), \
+                ($2, 'Track Two', 'Artist Two', 'https://i.scdn.co/image/two', $3)",
+    )
+    .bind(&track_1)
+    .bind(&track_2)
+    .bind(synced_at)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO calendars (id, share_token, title, timezone, start_date, end_date) \
+         VALUES ($1, $2, 'Concurrent Discovery', 'UTC', $3, $4)",
+    )
+    .bind(calendar_id)
+    .bind(&share_token)
+    .bind(day_1)
+    .bind(day_2)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO calendar_days (calendar_id, day_date, spotify_track_id) \
+         VALUES ($1, $2, $3), ($1, $4, $5)",
+    )
+    .bind(calendar_id)
+    .bind(day_1)
+    .bind(&track_1)
+    .bind(day_2)
+    .bind(&track_2)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 1. Repeated mark_day_discovered preserves the original discovered_at timestamp.
+    repo.mark_day_discovered(calendar_id, day_1)
+        .await
+        .expect("first discovery mutation should succeed");
+
+    let share_link = ShareLink::parse(&share_token).unwrap();
+    let after_first = repo
+        .find_by_share_link(&share_link)
+        .await
+        .unwrap()
+        .expect("calendar should exist");
+    let original_timestamp = after_first.days[0]
+        .discovered_at
+        .expect("day_1 should have discovered_at set");
+
+    repo.mark_day_discovered(calendar_id, day_1)
+        .await
+        .expect("repeated discovery mutation should succeed idempotently");
+
+    let after_repeat = repo
+        .find_by_share_link(&share_link)
+        .await
+        .unwrap()
+        .expect("calendar should exist");
+    assert_eq!(
+        after_repeat.days[0].discovered_at,
+        Some(original_timestamp),
+        "repeated discovery must not overwrite original discovered_at"
+    );
+
+    // 2. Concurrent simultaneous discoveries on day_2 all succeed cleanly.
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock(
+        Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
+    ));
+    let use_case = DiscoverCalendarDay::new(Arc::clone(&repo), clock);
+
+    let (r1, r2, r3, r4) = tokio::join!(
+        use_case.execute(&share_token, "2026-12-02"),
+        use_case.execute(&share_token, "2026-12-02"),
+        use_case.execute(&share_token, "2026-12-02"),
+        use_case.execute(&share_token, "2026-12-02"),
+    );
+
+    let expected_date = day_2;
+    for res in [r1, r2, r3, r4] {
+        let discovered = res.expect("concurrent discovery must succeed");
+        assert_eq!(discovered.date, expected_date);
+        assert_eq!(discovered.track.title, "Track Two");
+    }
+
+    let after_concurrent = repo
+        .find_by_share_link(&share_link)
+        .await
+        .unwrap()
+        .expect("calendar should exist");
+    assert!(
+        after_concurrent.days[1].discovered_at.is_some(),
+        "day_2 must be persistently discovered for subsequent Visitors"
+    );
+
+    sqlx::query("DELETE FROM calendars WHERE id = $1")
+        .bind(calendar_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM tracks WHERE spotify_track_id IN ($1, $2)")
+        .bind(&track_1)
+        .bind(&track_2)
         .execute(&pool)
         .await
         .unwrap();

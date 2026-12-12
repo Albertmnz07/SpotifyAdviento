@@ -156,4 +156,24 @@ impl CalendarRepository for PostgresCalendarRepository {
             }))
         })
     }
+
+    fn mark_day_discovered(
+        &self,
+        calendar_id: Uuid,
+        date: NaiveDate,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>> {
+        Box::pin(async move {
+            sqlx::query(
+                "UPDATE calendar_days \
+                 SET discovered_at = now() \
+                 WHERE calendar_id = $1 AND day_date = $2 AND discovered_at IS NULL",
+            )
+            .bind(calendar_id)
+            .bind(date)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))
+        })
+    }
 }

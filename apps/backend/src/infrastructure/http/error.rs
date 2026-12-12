@@ -58,6 +58,14 @@ impl ApiErrorResponse {
         )
     }
 
+    pub fn calendar_day_locked(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            ApiErrorCode::CalendarDayLocked,
+            message,
+        )
+    }
+
     pub fn rate_limited(message: impl Into<String>) -> Self {
         Self::new(
             StatusCode::TOO_MANY_REQUESTS,

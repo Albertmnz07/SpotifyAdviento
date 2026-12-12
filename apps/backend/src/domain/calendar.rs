@@ -13,6 +13,23 @@ pub enum DomainError {
     InvalidSpotifyTrackId,
     InvalidTitle,
     InvalidTimezone,
+    InvalidDate,
+}
+
+pub fn parse_calendar_date(raw: &str) -> Result<NaiveDate, DomainError> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return Err(DomainError::InvalidDate);
+    }
+
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| DomainError::InvalidDate)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -172,6 +189,12 @@ impl StoredCalendar {
             days,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredCalendarDay {
+    pub date: NaiveDate,
+    pub track: Track,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

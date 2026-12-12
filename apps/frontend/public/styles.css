@@ -276,6 +276,21 @@ body {
   background: #60a5fa;
 }
 
+.dot.playing {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-dim);
+}
+
+.calendar-inline-notice {
+  margin: 0 0 1rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+  font-size: 0.875rem;
+}
+
 /* ========== WEEK-STRIPS TIMELINE (VARIANT C) ========== */
 .timeline-scroll {
   overflow-x: auto;
@@ -385,6 +400,30 @@ body {
   border-color: #36455a;
 }
 
+.calendar-day.is-interactive {
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.calendar-day.is-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+}
+
+.calendar-day.is-interactive:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.calendar-day.state-playing {
+  background: linear-gradient(145deg, rgba(29, 185, 84, 0.22) 0%, #16221c 100%);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-dim);
+}
+
 .calendar-day.month-seam-left {
   border-left: 3px solid #14b8a6;
 }
@@ -433,6 +472,16 @@ body {
   border-radius: 4px;
   background: var(--amber);
   color: #111;
+}
+
+.playing-badge {
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #08130c;
 }
 
 .day-state-body {
@@ -512,6 +561,10 @@ body {
   color: var(--muted);
 }
 
+.spotify-attribution.unavailable {
+  color: #fbbf24;
+}
+
 .open-spotify-link {
   color: #6ee7b7;
   text-decoration: none;
@@ -521,4 +574,122 @@ body {
 
 .open-spotify-link:hover {
   text-decoration: underline;
+}
+
+/* ========== INLINE PLAYER DRAWER ========== */
+.inline-player-drawer {
+  margin: 8px 0 12px 72px;
+  background: #131c24;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inline-drawer-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inline-drawer-track {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.inline-drawer-cover {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--bg);
+}
+
+.inline-drawer-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.inline-drawer-date {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #6ee7b7;
+  margin-bottom: 2px;
+}
+
+.inline-drawer-title {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inline-drawer-artist {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inline-drawer-unavailable {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #fbbf24;
+}
+
+.inline-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.inline-drawer-open-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #08130c;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.inline-drawer-open-link:hover {
+  filter: brightness(1.08);
+}
+
+.inline-drawer-close {
+  padding: 0.45rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inline-drawer-close:hover {
+  border-color: var(--muted);
+}
+
+.inline-drawer-embed {
+  width: 100%;
+  min-height: 152px;
+  border-radius: 12px;
+  overflow: hidden;
 }
