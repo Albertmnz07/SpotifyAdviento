@@ -1,6 +1,6 @@
 import type { ApiError, HealthResponse } from "./contracts/api.js";
 
-type AppRoute = { kind: "creator" } | { kind: "visitor"; shareToken: string } | { kind: "home" };
+type AppRoute = { kind: "creator" } | { kind: "visitor"; shareLink: string } | { kind: "home" };
 
 function parseRoute(pathname: string): AppRoute {
   if (pathname === "/create" || pathname === "/create/") {
@@ -8,9 +8,9 @@ function parseRoute(pathname: string): AppRoute {
   }
 
   const shareMatch = /^\/c\/([^/]+)\/?$/.exec(pathname);
-  const shareToken = shareMatch?.[1];
-  if (shareToken) {
-    return { kind: "visitor", shareToken };
+  const shareLink = shareMatch?.[1];
+  if (shareLink) {
+    return { kind: "visitor", shareLink };
   }
 
   return { kind: "home" };
@@ -68,7 +68,7 @@ function renderShell(container: HTMLElement, route: AppRoute): void {
       createElement(
         "p",
         "shell-description",
-        `Opening calendar for share link ${route.shareToken}.`,
+        `Opening calendar for share link ${route.shareLink}.`,
       ),
     );
   } else {

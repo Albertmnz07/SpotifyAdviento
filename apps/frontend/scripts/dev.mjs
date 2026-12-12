@@ -1,22 +1,17 @@
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, watch } from "node:fs";
+import { watch } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { copyStaticAssets, publicDir } from "./copy-static.mjs";
+
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const frontendDir = resolve(scriptDir, "..");
-const publicDir = resolve(frontendDir, "public");
-const distDir = resolve(frontendDir, "dist");
 
-function syncStaticAssets() {
-  mkdirSync(distDir, { recursive: true });
-  cpSync(publicDir, distDir, { recursive: true });
-}
-
-syncStaticAssets();
+copyStaticAssets();
 
 const watcher = watch(publicDir, { recursive: true }, () => {
-  syncStaticAssets();
+  copyStaticAssets();
 });
 
 const tscBin = resolve(

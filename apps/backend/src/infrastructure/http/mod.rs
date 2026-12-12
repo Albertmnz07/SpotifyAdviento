@@ -37,7 +37,9 @@ pub fn build_router(check_health: Arc<CheckHealth>, static_dir: PathBuf) -> Rout
         .nest("/api", api_router)
         .route("/api", any(api_not_found))
         .route_service("/create", ServeFile::new(&index_html))
-        .route_service("/c/{token}", ServeFile::new(&index_html))
+        .route_service("/create/", ServeFile::new(&index_html))
+        .route_service("/c/{share_link}", ServeFile::new(&index_html))
+        .route_service("/c/{share_link}/", ServeFile::new(&index_html))
         .fallback_service(ServeDir::new(&static_dir))
         .with_state(state)
 }

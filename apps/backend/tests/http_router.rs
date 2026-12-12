@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
@@ -31,6 +32,41 @@ impl HealthCheckPort for FakeHealthCheck {
             }
         })
     }
+}
+
+fn default_static_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("frontend")
+        .join("dist")
+}
+
+fn build_test_router(healthy: bool, static_dir: PathBuf) -> Router {
+    let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck { healthy })));
+    build_router(check_health, static_dir)
+}
+
+async fn get_json(healthy: bool, uri: &str) -> (StatusCode, Value) {
+    let app = build_test_router(healthy, default_static_dir());
+    let response = app
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        content_type.starts_with("application/json"),
+        "expected application/json Content-Type for {uri}, got: {content_type}"
+    );
+
+    let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let payload: Value = serde_json::from_slice(&body_bytes).expect("response must be valid JSON");
+    (status, payload)
 }
 
 fn validate_against_definition(definition_name: &str, instance: &Value) {
@@ -77,115 +113,28 @@ fn validate_against_definition(definition_name: &str, instance: &Value) {
 
 #[tokio::test]
 async fn get_api_health_returns_200_matching_health_response_schema_when_db_is_healthy() {
-    let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck {
-        healthy: true,
-    })));
-    let static_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("frontend")
-        .join("dist");
-    let app = build_router(check_health, static_dir);
+    let (status, payload) = get_json(true, "/api/health").await;
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/health")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let content_type = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    assert!(
-        content_type.starts_with("application/json"),
-        "expected application/json Content-Type, got: {content_type}"
-    );
-
-    let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let payload: Value = serde_json::from_slice(&body_bytes).expect("response must be valid JSON");
+    assert_eq!(status, StatusCode::OK);
     validate_against_definition("HealthResponse", &payload);
     assert_eq!(payload["status"], "ok");
 }
 
 #[tokio::test]
 async fn get_api_health_returns_503_service_unavailable_matching_api_error_schema_when_db_fails() {
-    let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck {
-        healthy: false,
-    })));
-    let static_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("frontend")
-        .join("dist");
-    let app = build_router(check_health, static_dir);
+    let (status, payload) = get_json(false, "/api/health").await;
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/health")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let content_type = response
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    assert!(
-        content_type.starts_with("application/json"),
-        "expected application/json Content-Type, got: {content_type}"
-    );
-
-    let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let payload: Value = serde_json::from_slice(&body_bytes).expect("response must be valid JSON");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     validate_against_definition("ApiError", &payload);
     assert_eq!(payload["code"], "SERVICE_UNAVAILABLE");
 }
 
 #[tokio::test]
 async fn unmatched_api_routes_return_404_json_api_error_never_html() {
-    let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck {
-        healthy: true,
-    })));
-    let static_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("frontend")
-        .join("dist");
-
     for path in ["/api/does-not-exist", "/api/nested/unknown", "/api"] {
-        let app = build_router(Arc::clone(&check_health), static_dir.clone());
-        let response = app
-            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
+        let (status, payload) = get_json(true, path).await;
 
-        assert_eq!(
-            response.status(),
-            StatusCode::NOT_FOUND,
-            "expected 404 for {path}"
-        );
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        assert!(
-            content_type.starts_with("application/json"),
-            "expected application/json for {path}, got: {content_type}"
-        );
-
-        let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let payload: Value =
-            serde_json::from_slice(&body_bytes).expect("404 response must be valid JSON");
+        assert_eq!(status, StatusCode::NOT_FOUND, "expected 404 for {path}");
         validate_against_definition("ApiError", &payload);
         assert_eq!(payload["code"], "NOT_FOUND");
     }
@@ -205,12 +154,13 @@ async fn spa_routes_and_static_assets_serve_html_and_es_modules() {
     .unwrap();
     std::fs::write(temp_dir.join("main.js"), "export const ok = true;\n").unwrap();
 
-    let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck {
-        healthy: true,
-    })));
-
-    for spa_path in ["/create", "/c/AbCdEfGhIjKlMnOpQrStUv"] {
-        let app = build_router(Arc::clone(&check_health), temp_dir.clone());
+    for spa_path in [
+        "/create",
+        "/create/",
+        "/c/AbCdEfGhIjKlMnOpQrStUv",
+        "/c/abc1234567890123456789/",
+    ] {
+        let app = build_test_router(true, temp_dir.clone());
         let response = app
             .oneshot(
                 Request::builder()
@@ -241,7 +191,7 @@ async fn spa_routes_and_static_assets_serve_html_and_es_modules() {
         assert!(html.contains(r#"<script type="module""#));
     }
 
-    let app = build_router(Arc::clone(&check_health), temp_dir.clone());
+    let app = build_test_router(true, temp_dir.clone());
     let asset_response = app
         .oneshot(
             Request::builder()
