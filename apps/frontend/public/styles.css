@@ -195,7 +195,7 @@ body {
   min-width: 780px;
 }
 
-.vc-header-row {
+.week-strip-header-row {
   display: grid;
   grid-template-columns: 64px repeat(7, minmax(0, 1fr));
   gap: 8px;
@@ -207,18 +207,18 @@ body {
   text-align: center;
 }
 
-.vc-week-wrap {
+.week-strip-week-wrap {
   margin-bottom: 8px;
 }
 
-.vc-week-row {
+.week-strip-week-row {
   display: grid;
   grid-template-columns: 64px repeat(7, minmax(0, 1fr));
   gap: 8px;
   align-items: stretch;
 }
 
-.vc-gutter {
+.week-strip-gutter {
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -235,13 +235,13 @@ body {
   line-height: 1.3;
 }
 
-.vc-gutter.cross-month {
+.week-strip-gutter.cross-month {
   background: linear-gradient(180deg, rgba(99, 102, 241, 0.2), rgba(20, 184, 166, 0.2));
   border-color: #4f46e5;
   color: #e0e7ff;
 }
 
-.vc-gutter-arrow {
+.week-strip-gutter-arrow {
   font-size: 10px;
   opacity: 0.85;
 }
@@ -269,10 +269,6 @@ body {
   box-shadow: inset 0 3px 0 #14b8a6;
 }
 
-.calendar-day.month-seam-left {
-  border-left: 3px solid #14b8a6;
-}
-
 .calendar-day.out-of-range {
   background: transparent;
   border: 1px dashed rgba(46, 56, 71, 0.45);
@@ -298,9 +294,8 @@ body {
   border-color: #36455a;
 }
 
-.calendar-day.state-unavailable {
-  border-color: rgba(239, 68, 68, 0.45);
-  background: linear-gradient(145deg, #241719 0%, #171b22 100%);
+.calendar-day.month-seam-left {
+  border-left: 3px solid #14b8a6;
 }
 
 .day-top {
@@ -408,13 +403,6 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.track-unavailable-note {
-  margin-top: 2px;
-  font-size: 10px;
-  font-weight: 600;
-  color: #fca5a5;
 }
 
 .status-footer {

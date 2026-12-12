@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+mod common;
+
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -13,10 +14,8 @@ use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use spotify_adviento::application::calendar::{
-    CalendarRepository, CalendarRepositoryError, GetCalendarByShareLink,
-};
-use spotify_adviento::application::clock::Clock;
+use common::{FixedClock, InMemoryCalendarRepository};
+use spotify_adviento::application::calendar::{CalendarRepository, GetCalendarByShareLink};
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::{
     CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
@@ -45,52 +44,6 @@ impl HealthCheckPort for FakeHealthCheck {
     }
 }
 
-struct FixedClock {
-    now: DateTime<Utc>,
-}
-
-impl Clock for FixedClock {
-    fn now_utc(&self) -> DateTime<Utc> {
-        self.now
-    }
-}
-
-struct FakeCalendarRepository {
-    calendars: HashMap<String, StoredCalendar>,
-}
-
-impl FakeCalendarRepository {
-    fn empty() -> Self {
-        Self {
-            calendars: HashMap::new(),
-        }
-    }
-
-    fn with_calendars(items: Vec<StoredCalendar>) -> Self {
-        let calendars = items
-            .into_iter()
-            .map(|c| (c.share_link.as_str().to_string(), c))
-            .collect();
-        Self { calendars }
-    }
-}
-
-impl CalendarRepository for FakeCalendarRepository {
-    fn find_by_share_link(
-        &self,
-        share_link: &ShareLink,
-    ) -> Pin<
-        Box<
-            dyn Future<Output = Result<Option<StoredCalendar>, CalendarRepositoryError>>
-                + Send
-                + '_,
-        >,
-    > {
-        let found = self.calendars.get(share_link.as_str()).cloned();
-        Box::pin(async move { Ok(found) })
-    }
-}
-
 fn default_static_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -115,7 +68,7 @@ fn build_test_router_with_calendar(
 fn build_test_router(healthy: bool, static_dir: PathBuf) -> Router {
     build_test_router_with_calendar(
         healthy,
-        Arc::new(FakeCalendarRepository::empty()),
+        Arc::new(InMemoryCalendarRepository::empty()),
         Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
         static_dir,
     )
@@ -270,7 +223,7 @@ async fn get_api_calendar_returns_200_matching_calendar_response_schema_without_
 
     let app = build_test_router_with_calendar(
         true,
-        Arc::new(FakeCalendarRepository::with_calendars(vec![calendar])),
+        Arc::new(InMemoryCalendarRepository::with_calendars(vec![calendar])),
         // 2026-12-01 23:30:00 UTC -> 2026-12-02 00:30:00 CET in Europe/Madrid
         Utc.with_ymd_and_hms(2026, 12, 1, 23, 30, 0).unwrap(),
         default_static_dir(),
@@ -321,7 +274,7 @@ async fn get_api_calendar_returns_200_matching_calendar_response_schema_without_
 }
 
 #[tokio::test]
-async fn get_api_calendar_returns_uniform_404_for_unknown_and_malformed_tokens() {
+async fn get_api_calendar_returns_uniform_404_for_unknown_and_malformed_share_links() {
     let mut payloads = Vec::new();
     for path in [
         "/api/calendars/UnknownValid22CharTokn",
@@ -337,11 +290,11 @@ async fn get_api_calendar_returns_uniform_404_for_unknown_and_malformed_tokens()
 
     assert_eq!(
         payloads[0], payloads[1],
-        "unknown and short malformed tokens must return identical 404 payload"
+        "unknown and short malformed share links must return identical 404 payload"
     );
     assert_eq!(
         payloads[0], payloads[2],
-        "unknown and invalid-char malformed tokens must return identical 404 payload"
+        "unknown and invalid-char malformed share links must return identical 404 payload"
     );
 }
 

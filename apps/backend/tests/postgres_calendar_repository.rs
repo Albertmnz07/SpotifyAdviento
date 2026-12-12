@@ -57,7 +57,7 @@ async fn postgres_repository_loads_calendar_with_days_sorted_ascending_and_retur
          VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(&track_1)
-    .bind("First Song")
+    .bind("First Track")
     .bind("First Artist")
     .bind("https://i.scdn.co/image/first")
     .bind(synced_at)
@@ -70,7 +70,7 @@ async fn postgres_repository_loads_calendar_with_days_sorted_ascending_and_retur
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(&track_2)
-    .bind("Second Song")
+    .bind("Second Track")
     .bind("Second Artist")
     .bind("https://i.scdn.co/image/second")
     .bind(synced_at)

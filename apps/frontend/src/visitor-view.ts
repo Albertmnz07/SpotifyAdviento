@@ -1,4 +1,5 @@
 import type { ApiError, CalendarDay, CalendarResponse } from "./contracts/api.js";
+import { createElement } from "./dom.js";
 import {
   WEEKDAY_LABELS,
   buildWeekStripRows,
@@ -12,28 +13,13 @@ interface TimelineCalendarDay extends ParsedCalendarDate {
   calendarDay: CalendarDay;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  textContent?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (textContent !== undefined) {
-    node.textContent = textContent;
-  }
-  return node;
-}
-
 function renderNotFound(container: HTMLElement): void {
   document.title = "Calendar Not Found — Musical Advent Calendar";
-  const card = el("section", "shell-card status-panel");
+  const card = createElement("section", "shell-card status-panel");
   card.append(
-    el("p", "shell-kicker", "404 Not Found"),
-    el("h1", "shell-title", "Calendar not found"),
-    el(
+    createElement("p", "shell-kicker", "404 Not Found"),
+    createElement("h1", "shell-title", "Calendar not found"),
+    createElement(
       "p",
       "shell-description",
       "This Share Link does not match a published Calendar. Double-check the link with the person who shared it.",
@@ -44,15 +30,15 @@ function renderNotFound(container: HTMLElement): void {
 
 function renderLoadError(container: HTMLElement, message: string, onRetry: () => void): void {
   document.title = "Unable to Load Calendar — Musical Advent Calendar";
-  const card = el("section", "shell-card status-panel");
-  const retryButton = el("button", "retry-button", "Try again");
+  const card = createElement("section", "shell-card status-panel");
+  const retryButton = createElement("button", "retry-button", "Try again");
   retryButton.type = "button";
   retryButton.addEventListener("click", onRetry);
 
   card.append(
-    el("p", "shell-kicker", "Temporary Error"),
-    el("h1", "shell-title", "Could not load this Calendar"),
-    el("p", "shell-description", message),
+    createElement("p", "shell-kicker", "Temporary Error"),
+    createElement("h1", "shell-title", "Could not load this Calendar"),
+    createElement("p", "shell-description", message),
     retryButton,
   );
   container.replaceChildren(card);
@@ -66,7 +52,7 @@ function renderCalendarDay(
   const { calendarDay } = item;
   const isToday = calendarDay.date === currentDate;
 
-  const dayEl = el("article", "calendar-day");
+  const dayEl = createElement("article", "calendar-day");
   dayEl.dataset["date"] = calendarDay.date;
   dayEl.dataset["state"] = calendarDay.state;
   dayEl.classList.add(monthAccentIndex === 0 ? "month-accent-a" : "month-accent-b");
@@ -75,23 +61,11 @@ function renderCalendarDay(
     dayEl.classList.add("month-seam-left");
   }
 
-  if (calendarDay.state === "locked") {
-    dayEl.classList.add("state-locked");
-    dayEl.setAttribute("aria-disabled", "true");
-  } else if (calendarDay.state === "available") {
-    dayEl.classList.add("state-available");
-  } else {
-    dayEl.classList.add("state-discovered");
-    if (!calendarDay.track.is_available) {
-      dayEl.classList.add("state-unavailable");
-    }
-  }
-
-  const topRow = el("div", "day-top");
-  const leftMeta = el("div", "day-top-left");
-  leftMeta.append(el("span", "day-num", String(item.day)));
+  const topRow = createElement("div", "day-top");
+  const leftMeta = createElement("div", "day-top-left");
+  leftMeta.append(createElement("span", "day-num", String(item.day)));
   if (showMonthTag) {
-    const monthTag = el(
+    const monthTag = createElement(
       "span",
       item.day === 1 ? "day-month-tag month-start" : "day-month-tag",
       item.monthShort,
@@ -101,50 +75,50 @@ function renderCalendarDay(
   topRow.append(leftMeta);
 
   if (isToday) {
-    topRow.append(el("span", "today-badge", "Today"));
+    topRow.append(createElement("span", "today-badge", "Today"));
   }
   dayEl.append(topRow);
 
   if (calendarDay.state === "locked") {
-    const lockBody = el("div", "day-state-body");
+    dayEl.classList.add("state-locked");
+    dayEl.setAttribute("aria-disabled", "true");
+    const lockBody = createElement("div", "day-state-body");
     lockBody.append(
-      el("span", "lock-indicator", "Locked"),
-      el("span", "day-hint", "Unlocks on this date"),
+      createElement("span", "lock-indicator", "Locked"),
+      createElement("span", "day-hint", "Unlocks on this date"),
     );
     dayEl.append(lockBody);
   } else if (calendarDay.state === "available") {
-    const availBody = el("div", "day-state-body");
+    dayEl.classList.add("state-available");
+    const availBody = createElement("div", "day-state-body");
     availBody.append(
-      el("span", "available-indicator", "Ready to discover"),
-      el("span", "day-hint", "Track hidden until opened"),
+      createElement("span", "available-indicator", "Ready to discover"),
+      createElement("span", "day-hint", "Track hidden until opened"),
     );
     dayEl.append(availBody);
   } else {
+    dayEl.classList.add("state-discovered");
     const { track } = calendarDay;
-    const trackRow = el("div", "track-mini");
-    const coverImg = el("img", "cover-art");
+    const trackRow = createElement("div", "track-mini");
+    const coverImg = createElement("img", "cover-art");
     coverImg.src = track.cover_url;
     coverImg.alt = `${track.title} cover artwork`;
     coverImg.loading = "lazy";
 
-    const trackMeta = el("div", "track-meta");
-    const titleEl = el("div", "track-title", track.title);
+    const trackMeta = createElement("div", "track-meta");
+    const titleEl = createElement("div", "track-title", track.title);
     titleEl.title = track.title;
-    const artistEl = el("div", "track-artist", track.artist);
+    const artistEl = createElement("div", "track-artist", track.artist);
     artistEl.title = track.artist;
     trackMeta.append(titleEl, artistEl);
-
-    if (!track.is_available) {
-      trackMeta.append(el("div", "track-unavailable-note", "Unavailable on Spotify"));
-    }
 
     trackRow.append(coverImg, trackMeta);
     dayEl.append(trackRow);
 
-    const footer = el("div", "status-footer");
-    footer.append(el("span", "spotify-attribution", "Spotify"));
+    const footer = createElement("div", "status-footer");
+    footer.append(createElement("span", "spotify-attribution", "Spotify"));
 
-    const openLink = el("a", "open-spotify-link", "Open in Spotify");
+    const openLink = createElement("a", "open-spotify-link", "Open in Spotify");
     openLink.href = track.spotify_url;
     openLink.target = "_blank";
     openLink.rel = "noopener noreferrer";
@@ -162,42 +136,46 @@ function renderCalendar(container: HTMLElement, calendar: CalendarResponse): voi
   const discoveredCount = calendar.days.filter((d) => d.state === "discovered").length;
   const totalCount = calendar.days.length;
 
-  const wrapper = el("section", "visitor-calendar");
+  const wrapper = createElement("section", "visitor-calendar");
 
-  const header = el("header", "cal-header");
-  const titleGroup = el("div");
-  titleGroup.append(el("h1", "cal-title", calendar.title));
+  const header = createElement("header", "cal-header");
+  const titleGroup = createElement("div");
+  titleGroup.append(createElement("h1", "cal-title", calendar.title));
 
-  const subtitle = el("div", "cal-subtitle");
+  const subtitle = createElement("div", "cal-subtitle");
   subtitle.append(
-    el("span", "cal-date-range", formatIsoDateRange(calendar.start_date, calendar.end_date)),
-    el("span", "pill", `Timezone: ${calendar.timezone}`),
-    el("span", "pill green", `${discoveredCount} / ${totalCount} discovered`),
+    createElement(
+      "span",
+      "cal-date-range",
+      formatIsoDateRange(calendar.start_date, calendar.end_date),
+    ),
+    createElement("span", "pill", `Timezone: ${calendar.timezone}`),
+    createElement("span", "pill green", `${discoveredCount} / ${totalCount} discovered`),
   );
   titleGroup.append(subtitle);
   header.append(titleGroup);
   wrapper.append(header);
 
-  const legend = el("div", "legend");
+  const legend = createElement("div", "legend");
   const legendEntries: ReadonlyArray<readonly [string, string]> = [
     ["locked", "Locked"],
     ["available", "Available"],
     ["discovered", "Discovered"],
   ];
   for (const [dotClass, label] of legendEntries) {
-    const item = el("span", "legend-item");
-    item.append(el("span", `dot ${dotClass}`), document.createTextNode(label));
+    const item = createElement("span", "legend-item");
+    item.append(createElement("span", `dot ${dotClass}`), document.createTextNode(label));
     legend.append(item);
   }
   wrapper.append(legend);
 
-  const timelineScroll = el("div", "timeline-scroll");
-  const timeline = el("div", "week-strips-timeline");
+  const timelineScroll = createElement("div", "timeline-scroll");
+  const timeline = createElement("div", "week-strips-timeline");
 
-  const headerRow = el("div", "vc-header-row");
-  headerRow.append(el("div", "vc-header-gutter", "Month"));
+  const headerRow = createElement("div", "week-strip-header-row");
+  headerRow.append(createElement("div", "week-strip-header-gutter", "Month"));
   for (const weekday of WEEKDAY_LABELS) {
-    headerRow.append(el("div", "vc-header-weekday", weekday));
+    headerRow.append(createElement("div", "week-strip-header-weekday", weekday));
   }
   timeline.append(headerRow);
 
@@ -208,17 +186,20 @@ function renderCalendar(container: HTMLElement, calendar: CalendarResponse): voi
   const rows = buildWeekStripRows(timelineDays);
 
   for (const row of rows) {
-    const weekWrap = el("div", "vc-week-wrap");
-    const weekRow = el("div", "vc-week-row");
+    const weekWrap = createElement("div", "week-strip-week-wrap");
+    const weekRow = createElement("div", "week-strip-week-row");
 
-    const gutter = el("div", row.isCrossMonth ? "vc-gutter cross-month" : "vc-gutter");
+    const gutter = createElement(
+      "div",
+      row.isCrossMonth ? "week-strip-gutter cross-month" : "week-strip-gutter",
+    );
     if (row.isCrossMonth) {
       const firstMonth = row.monthsInWeek[0] ?? "";
       const secondMonth = row.monthsInWeek[1] ?? "";
       gutter.append(
-        el("span", undefined, firstMonth),
-        el("span", "vc-gutter-arrow", "↓"),
-        el("span", undefined, secondMonth),
+        createElement("span", undefined, firstMonth),
+        createElement("span", "week-strip-gutter-arrow", "↓"),
+        createElement("span", undefined, secondMonth),
       );
     } else {
       gutter.textContent = row.monthsInWeek[0] ?? "";
@@ -227,7 +208,7 @@ function renderCalendar(container: HTMLElement, calendar: CalendarResponse): voi
 
     for (const position of row.positions) {
       if (!position) {
-        const placeholder = el("div", "calendar-day out-of-range");
+        const placeholder = createElement("div", "calendar-day out-of-range");
         placeholder.setAttribute("aria-hidden", "true");
         weekRow.append(placeholder);
       } else {
@@ -246,7 +227,7 @@ function renderCalendar(container: HTMLElement, calendar: CalendarResponse): voi
 
 export function renderVisitorCalendarView(container: HTMLElement, shareLink: string): void {
   const load = async (): Promise<void> => {
-    container.replaceChildren(el("p", "loading-state", "Loading calendar..."));
+    container.replaceChildren(createElement("p", "loading-state", "Loading calendar..."));
 
     try {
       const response = await fetch(`/api/calendars/${encodeURIComponent(shareLink)}`, {

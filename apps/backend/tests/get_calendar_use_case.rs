@@ -1,59 +1,16 @@
-use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
+mod common;
+
 use std::sync::Arc;
 
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{NaiveDate, TimeZone, Utc};
 use uuid::Uuid;
 
-use spotify_adviento::application::calendar::{
-    CalendarRepository, CalendarRepositoryError, GetCalendarByShareLink, GetCalendarError,
-};
-use spotify_adviento::application::clock::Clock;
+use common::{FixedClock, InMemoryCalendarRepository};
+use spotify_adviento::application::calendar::{GetCalendarByShareLink, GetCalendarError};
 use spotify_adviento::domain::calendar::{
     CalendarDayView, CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar,
     StoredCalendarDay, Track,
 };
-
-struct FixedClock {
-    now: DateTime<Utc>,
-}
-
-impl Clock for FixedClock {
-    fn now_utc(&self) -> DateTime<Utc> {
-        self.now
-    }
-}
-
-struct InMemoryCalendarRepository {
-    calendars: HashMap<String, StoredCalendar>,
-}
-
-impl InMemoryCalendarRepository {
-    fn with_calendars(items: Vec<StoredCalendar>) -> Self {
-        let calendars = items
-            .into_iter()
-            .map(|c| (c.share_link.as_str().to_string(), c))
-            .collect();
-        Self { calendars }
-    }
-}
-
-impl CalendarRepository for InMemoryCalendarRepository {
-    fn find_by_share_link(
-        &self,
-        share_link: &ShareLink,
-    ) -> Pin<
-        Box<
-            dyn Future<Output = Result<Option<StoredCalendar>, CalendarRepositoryError>>
-                + Send
-                + '_,
-        >,
-    > {
-        let found = self.calendars.get(share_link.as_str()).cloned();
-        Box::pin(async move { Ok(found) })
-    }
-}
 
 fn sample_track(id: &str, title: &str, artist: &str, is_available: bool) -> Track {
     Track {
