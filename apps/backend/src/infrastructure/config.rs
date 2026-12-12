@@ -8,6 +8,8 @@ pub struct AppConfig {
     pub static_dir: PathBuf,
     pub creator_secret: String,
     pub cookie_secure: bool,
+    pub spotify_client_id: String,
+    pub spotify_client_secret: String,
 }
 
 impl AppConfig {
@@ -27,14 +29,27 @@ impl AppConfig {
 
         let cookie_secure = parse_cookie_secure(env::var("COOKIE_SECURE").ok().as_deref())?;
 
+        let spotify_client_id = required_non_empty("SPOTIFY_CLIENT_ID")?;
+        let spotify_client_secret = required_non_empty("SPOTIFY_CLIENT_SECRET")?;
+
         Ok(Self {
             database_url,
             bind_addr,
             static_dir,
             creator_secret,
             cookie_secure,
+            spotify_client_id,
+            spotify_client_secret,
         })
     }
+}
+
+fn required_non_empty(name: &str) -> Result<String, String> {
+    let value = env::var(name).map_err(|_| format!("{name} environment variable is required"))?;
+    if value.trim().is_empty() {
+        return Err(format!("{name} environment variable must not be empty"));
+    }
+    Ok(value)
 }
 
 pub fn parse_cookie_secure(raw: Option<&str>) -> Result<bool, String> {

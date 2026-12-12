@@ -4,6 +4,7 @@ import type {
   CreatorSessionResponse,
 } from "./contracts/api.js";
 import { createElement } from "./dom.js";
+import { createTrackSearch } from "./track-search.js";
 
 async function fetchSessionStatus(): Promise<boolean> {
   const response = await fetch("/api/creator/session", {
@@ -212,7 +213,11 @@ function renderAuthenticatedWorkspace(container: HTMLElement): void {
   errorBanner.setAttribute("role", "alert");
   errorBanner.hidden = true;
 
-  card.append(headerRow, description, errorBanner, statusNote);
+  const trackSearch = createTrackSearch(() => {
+    renderLoginPrompt(container, "Your Creator session expired. Please sign in again.");
+  });
+
+  card.append(headerRow, description, trackSearch.element, errorBanner, statusNote);
   container.replaceChildren(card);
 
   logoutButton.addEventListener("click", () => {
