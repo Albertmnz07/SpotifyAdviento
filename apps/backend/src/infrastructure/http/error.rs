@@ -77,6 +77,14 @@ impl ApiErrorResponse {
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, ApiErrorCode::NotFound, message)
     }
+
+    pub fn internal_error(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ApiErrorCode::InternalError,
+            message,
+        )
+    }
 }
 
 impl IntoResponse for ApiErrorResponse {

@@ -1,9 +1,20 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use sqlx::PgPool;
+use chrono::{DateTime, NaiveDate, Utc};
+use sqlx::{FromRow, PgPool};
+use uuid::Uuid;
 
+use crate::application::calendar::{CalendarRepository, CalendarRepositoryError};
 use crate::application::health::{HealthCheckError, HealthCheckPort};
+use crate::domain::calendar::{
+    CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
+    Track,
+};
+
+pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    sqlx::migrate!("./migrations").run(pool).await
+}
 
 #[derive(Clone)]
 pub struct PostgresHealthCheck {
@@ -26,6 +37,123 @@ impl HealthCheckPort for PostgresHealthCheck {
                 .await
                 .map(|_| ())
                 .map_err(|err| HealthCheckError::Unavailable(err.to_string()))
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct PostgresCalendarRepository {
+    pool: PgPool,
+}
+
+impl PostgresCalendarRepository {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[derive(Debug, FromRow)]
+struct CalendarRow {
+    id: Uuid,
+    share_token: String,
+    title: String,
+    timezone: String,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+}
+
+#[derive(Debug, FromRow)]
+struct CalendarDayTrackRow {
+    day_date: NaiveDate,
+    discovered_at: Option<DateTime<Utc>>,
+    spotify_track_id: String,
+    title: String,
+    artist: String,
+    cover_url: String,
+    is_available: bool,
+}
+
+impl CalendarRepository for PostgresCalendarRepository {
+    fn find_by_share_link(
+        &self,
+        share_link: &ShareLink,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Option<StoredCalendar>, CalendarRepositoryError>>
+                + Send
+                + '_,
+        >,
+    > {
+        let token = share_link.as_str().to_string();
+        Box::pin(async move {
+            let calendar_row = sqlx::query_as::<_, CalendarRow>(
+                "SELECT id, share_token, title, timezone, start_date, end_date \
+                 FROM calendars \
+                 WHERE share_token = $1",
+            )
+            .bind(&token)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))?;
+
+            let Some(calendar_row) = calendar_row else {
+                return Ok(None);
+            };
+
+            let day_rows = sqlx::query_as::<_, CalendarDayTrackRow>(
+                "SELECT cd.day_date, cd.discovered_at, t.spotify_track_id, t.title, t.artist, \
+                        t.cover_url, t.is_available \
+                 FROM calendar_days cd \
+                 INNER JOIN tracks t ON t.spotify_track_id = cd.spotify_track_id \
+                 WHERE cd.calendar_id = $1 \
+                 ORDER BY cd.day_date ASC",
+            )
+            .bind(calendar_row.id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|err| CalendarRepositoryError::Storage(err.to_string()))?;
+
+            let share_link = ShareLink::parse(&calendar_row.share_token).map_err(|_| {
+                CalendarRepositoryError::Storage("corrupt share_token in database".to_string())
+            })?;
+            let title =
+                CalendarTitle::parse_or_default(Some(&calendar_row.title)).map_err(|_| {
+                    CalendarRepositoryError::Storage("corrupt title in database".to_string())
+                })?;
+            let timezone = CalendarTimezone::parse(&calendar_row.timezone).map_err(|_| {
+                CalendarRepositoryError::Storage("corrupt timezone in database".to_string())
+            })?;
+
+            let mut days = Vec::with_capacity(day_rows.len());
+            for row in day_rows {
+                let spotify_track_id =
+                    SpotifyTrackId::parse(&row.spotify_track_id).map_err(|_| {
+                        CalendarRepositoryError::Storage(
+                            "corrupt spotify_track_id in database".to_string(),
+                        )
+                    })?;
+                days.push(StoredCalendarDay {
+                    date: row.day_date,
+                    discovered_at: row.discovered_at,
+                    track: Track {
+                        spotify_track_id,
+                        title: row.title,
+                        artist: row.artist,
+                        cover_url: row.cover_url,
+                        is_available: row.is_available,
+                    },
+                });
+            }
+
+            Ok(Some(StoredCalendar {
+                id: calendar_row.id,
+                share_link,
+                title,
+                timezone,
+                start_date: calendar_row.start_date,
+                end_date: calendar_row.end_date,
+                days,
+            }))
         })
     }
 }

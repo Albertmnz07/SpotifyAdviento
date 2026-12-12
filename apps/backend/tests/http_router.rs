@@ -1,16 +1,28 @@
+mod common;
+
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
+use uuid::Uuid;
 
+use common::{FixedClock, InMemoryCalendarRepository};
+use spotify_adviento::application::calendar::{CalendarRepository, GetCalendarByShareLink};
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
+use spotify_adviento::domain::calendar::{
+    CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
+    Track,
+};
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::build_router;
 
@@ -21,9 +33,7 @@ struct FakeHealthCheck {
 impl HealthCheckPort for FakeHealthCheck {
     fn check_database(
         &self,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<(), HealthCheckError>> + Send + '_>,
-    > {
+    ) -> Pin<Box<dyn Future<Output = Result<(), HealthCheckError>> + Send + '_>> {
         let healthy = self.healthy;
         Box::pin(async move {
             if healthy {
@@ -52,7 +62,32 @@ fn build_test_router_with_auth(
     auth_config: CreatorAuthConfig,
 ) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck { healthy })));
-    build_router(check_health, static_dir, auth_config)
+    let get_calendar = Arc::new(GetCalendarByShareLink::new(
+        Arc::new(InMemoryCalendarRepository::empty()),
+        Arc::new(FixedClock {
+            now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
+        }),
+    ));
+    build_router(check_health, get_calendar, static_dir, auth_config)
+}
+
+fn build_test_router_with_calendar(
+    healthy: bool,
+    calendar_repo: Arc<dyn CalendarRepository>,
+    now: DateTime<Utc>,
+    static_dir: PathBuf,
+) -> Router {
+    let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck { healthy })));
+    let get_calendar = Arc::new(GetCalendarByShareLink::new(
+        calendar_repo,
+        Arc::new(FixedClock { now }),
+    ));
+    build_router(
+        check_health,
+        get_calendar,
+        static_dir,
+        CreatorAuthConfig::new(TEST_CREATOR_SECRET, false),
+    )
 }
 
 fn build_test_router(healthy: bool, static_dir: PathBuf) -> Router {
@@ -63,8 +98,7 @@ fn build_test_router(healthy: bool, static_dir: PathBuf) -> Router {
     )
 }
 
-async fn get_json(healthy: bool, uri: &str) -> (StatusCode, Value) {
-    let app = build_test_router(healthy, default_static_dir());
+async fn get_json_from_router(app: Router, uri: &str) -> (StatusCode, Value) {
     let response = app
         .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
         .await
@@ -84,6 +118,11 @@ async fn get_json(healthy: bool, uri: &str) -> (StatusCode, Value) {
     let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
     let payload: Value = serde_json::from_slice(&body_bytes).expect("response must be valid JSON");
     (status, payload)
+}
+
+async fn get_json(healthy: bool, uri: &str) -> (StatusCode, Value) {
+    let app = build_test_router(healthy, default_static_dir());
+    get_json_from_router(app, uri).await
 }
 
 fn validate_against_definition(definition_name: &str, instance: &Value) {
@@ -155,6 +194,132 @@ async fn unmatched_api_routes_return_404_json_api_error_never_html() {
         validate_against_definition("ApiError", &payload);
         assert_eq!(payload["code"], "NOT_FOUND");
     }
+}
+
+#[tokio::test]
+async fn get_api_calendar_returns_200_matching_calendar_response_schema_without_spoilers() {
+    let token = "AbCdEfGhIjKlMnOpQrStUv";
+    let discovered_at = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
+
+    let calendar = StoredCalendar {
+        id: Uuid::new_v4(),
+        share_link: ShareLink::parse(token).unwrap(),
+        title: CalendarTitle::parse_or_default(Some("Holiday Mix")).unwrap(),
+        timezone: CalendarTimezone::parse("Europe/Madrid").unwrap(),
+        start_date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        end_date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
+        days: vec![
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse("4cOdK2wGLETKBW3PvgPWqT").unwrap(),
+                    title: "Never Gonna Give You Up".to_string(),
+                    artist: "Rick Astley".to_string(),
+                    cover_url: "https://i.scdn.co/image/cover1".to_string(),
+                    is_available: true,
+                },
+                discovered_at: Some(discovered_at),
+            },
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse("7qiZfU4dY1lWllzX7mPBI3").unwrap(),
+                    title: "Secret Available Track".to_string(),
+                    artist: "Hidden Artist".to_string(),
+                    cover_url: "https://i.scdn.co/image/cover2".to_string(),
+                    is_available: true,
+                },
+                discovered_at: None,
+            },
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse("3n3Ppam7vgaVa1iaRUc9Lp").unwrap(),
+                    title: "Secret Future Track".to_string(),
+                    artist: "Future Artist".to_string(),
+                    cover_url: "https://i.scdn.co/image/cover3".to_string(),
+                    is_available: true,
+                },
+                discovered_at: None,
+            },
+        ],
+    };
+
+    let app = build_test_router_with_calendar(
+        true,
+        Arc::new(InMemoryCalendarRepository::with_calendars(vec![calendar])),
+        // 2026-12-01 23:30:00 UTC -> 2026-12-02 00:30:00 CET in Europe/Madrid
+        Utc.with_ymd_and_hms(2026, 12, 1, 23, 30, 0).unwrap(),
+        default_static_dir(),
+    );
+
+    let (status, payload) = get_json_from_router(app, &format!("/api/calendars/{token}")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    validate_against_definition("CalendarResponse", &payload);
+
+    assert_eq!(payload["title"], "Holiday Mix");
+    assert_eq!(payload["timezone"], "Europe/Madrid");
+    assert_eq!(payload["start_date"], "2026-12-01");
+    assert_eq!(payload["end_date"], "2026-12-03");
+    assert_eq!(payload["current_date"], "2026-12-02");
+
+    let days = payload["days"].as_array().expect("days must be array");
+    assert_eq!(days.len(), 3);
+
+    // Day 1: discovered -> has track, runtime-derived URI & URL, no discovered_at
+    assert_eq!(days[0]["date"], "2026-12-01");
+    assert_eq!(days[0]["state"], "discovered");
+    assert!(days[0].get("discovered_at").is_none());
+    assert_eq!(
+        days[0]["track"]["spotify_uri"],
+        "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
+    );
+    assert_eq!(
+        days[0]["track"]["spotify_url"],
+        "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+    );
+
+    // Day 2: available -> zero track spoiler fields
+    assert_eq!(days[1]["date"], "2026-12-02");
+    assert_eq!(days[1]["state"], "available");
+    assert!(
+        days[1].get("track").is_none(),
+        "available day must omit track completely"
+    );
+
+    // Day 3: locked -> zero track spoiler fields
+    assert_eq!(days[2]["date"], "2026-12-03");
+    assert_eq!(days[2]["state"], "locked");
+    assert!(
+        days[2].get("track").is_none(),
+        "locked day must omit track completely"
+    );
+}
+
+#[tokio::test]
+async fn get_api_calendar_returns_uniform_404_for_unknown_and_malformed_share_links() {
+    let mut payloads = Vec::new();
+    for path in [
+        "/api/calendars/UnknownValid22CharTokn",
+        "/api/calendars/short",
+        "/api/calendars/invalid!chars@in#token",
+    ] {
+        let (status, payload) = get_json(true, path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "expected 404 for {path}");
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "NOT_FOUND");
+        payloads.push(payload);
+    }
+
+    assert_eq!(
+        payloads[0], payloads[1],
+        "unknown and short malformed share links must return identical 404 payload"
+    );
+    assert_eq!(
+        payloads[0], payloads[2],
+        "unknown and invalid-char malformed share links must return identical 404 payload"
+    );
 }
 
 #[tokio::test]

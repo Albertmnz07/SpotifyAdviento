@@ -1,6 +1,7 @@
 import type { ApiError, HealthResponse } from "./contracts/api.js";
 import { mountCreatorView } from "./creator.js";
 import { createElement } from "./dom.js";
+import { renderVisitorCalendarView } from "./visitor-view.js";
 
 type AppRoute = { kind: "creator" } | { kind: "visitor"; shareLink: string } | { kind: "home" };
 
@@ -42,34 +43,26 @@ function renderShell(container: HTMLElement, route: AppRoute): void {
     return;
   }
 
+  if (route.kind === "visitor") {
+    renderVisitorCalendarView(container, route.shareLink);
+    return;
+  }
+
   const card = createElement("section", "shell-card");
 
-  if (route.kind === "visitor") {
-    document.title = "Calendar — Musical Advent Calendar";
-    card.append(
-      createElement("p", "shell-kicker", "Visitor Share Link"),
-      createElement("h1", "shell-title", "Musical Advent Calendar"),
-      createElement(
-        "p",
-        "shell-description",
-        `Opening calendar for share link ${route.shareLink}.`,
-      ),
-    );
-  } else {
-    document.title = "Musical Advent Calendar";
-    card.append(
-      createElement("p", "shell-kicker", "Musical Advent"),
-      createElement("h1", "shell-title", "Share a Daily Musical Countdown"),
-      createElement(
-        "p",
-        "shell-description",
-        "Open a Creator workspace to curate and publish a new calendar.",
-      ),
-    );
-    const link = createElement("a", "shell-link", "Go to Creator view (/create)");
-    link.href = "/create";
-    card.append(link);
-  }
+  document.title = "Musical Advent Calendar";
+  card.append(
+    createElement("p", "shell-kicker", "Musical Advent"),
+    createElement("h1", "shell-title", "Share a Daily Musical Countdown"),
+    createElement(
+      "p",
+      "shell-description",
+      "Open a Creator workspace to curate and publish a new calendar.",
+    ),
+  );
+  const link = createElement("a", "shell-link", "Go to Creator view (/create)");
+  link.href = "/create";
+  card.append(link);
 
   const statusEl = createElement("p", "shell-meta", "Checking API status...");
   card.append(statusEl);

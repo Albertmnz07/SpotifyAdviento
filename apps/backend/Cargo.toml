@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 axum = "0.8.9"
 base64 = "0.22.1"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
 dotenvy = "0.15.7"
 hmac = "0.13.0"
 serde = { version = "1.0.230", features = ["derive"] }
