@@ -18,7 +18,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
-use spotify_adviento::application::calendar::{CalendarRepository, ShareTokenGenerator};
+use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::{
     CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort, TrackCache,
@@ -28,7 +28,7 @@ use spotify_adviento::domain::calendar::SpotifyTrackId;
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
 use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
-use spotify_adviento::infrastructure::share_token::CsprngShareTokenGenerator;
+use spotify_adviento::infrastructure::share_link::CsprngShareLinkGenerator;
 
 const SECRET: &str = "super-secret-creator-key";
 const ID_A: &str = "4uLU6hMCjMI75M1A2tKUQC";
@@ -89,7 +89,7 @@ fn router_with(services: CreatorTrackServices) -> Router {
         clock,
         Arc::new(EmptyCatalog),
         Arc::new(TrackCache::default()),
-        Arc::new(CsprngShareTokenGenerator) as Arc<dyn ShareTokenGenerator>,
+        Arc::new(CsprngShareLinkGenerator) as Arc<dyn ShareLinkGenerator>,
     );
     build_router(
         check_health,

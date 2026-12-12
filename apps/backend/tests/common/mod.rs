@@ -3,13 +3,17 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
 use spotify_adviento::application::calendar::{CalendarRepository, CalendarRepositoryError};
 use spotify_adviento::application::clock::Clock;
-use spotify_adviento::domain::calendar::{ShareLink, StoredCalendar};
+use spotify_adviento::application::creator_tracks::{
+    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort,
+};
+use spotify_adviento::domain::calendar::{ShareLink, SpotifyTrackId, StoredCalendar};
 
 pub struct FixedClock {
     pub now: DateTime<Utc>,
@@ -110,24 +114,48 @@ impl CalendarRepository for InMemoryCalendarRepository {
 #[allow(dead_code)]
 pub struct EmptyCatalog;
 
-impl spotify_adviento::application::creator_tracks::SpotifyCatalogPort for EmptyCatalog {
-    fn search_tracks<'a>(
-        &'a self,
-        _query: &'a str,
-    ) -> spotify_adviento::application::creator_tracks::CatalogFuture<
-        'a,
-        Vec<spotify_adviento::application::creator_tracks::CreatorTrack>,
-    > {
+impl SpotifyCatalogPort for EmptyCatalog {
+    fn search_tracks<'a>(&'a self, _query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>> {
         Box::pin(async { Ok(vec![]) })
     }
 
-    fn get_track<'a>(
-        &'a self,
-        _id: &'a spotify_adviento::domain::calendar::SpotifyTrackId,
-    ) -> spotify_adviento::application::creator_tracks::CatalogFuture<
-        'a,
-        Option<spotify_adviento::application::creator_tracks::CreatorTrack>,
-    > {
+    fn get_track<'a>(&'a self, _id: &'a SpotifyTrackId) -> CatalogFuture<'a, Option<CreatorTrack>> {
         Box::pin(async { Ok(None) })
+    }
+}
+
+#[derive(Default)]
+pub struct ScriptedCatalog {
+    pub tracks: Mutex<HashMap<String, CreatorTrack>>,
+    pub get_calls: AtomicUsize,
+    pub get_error: Mutex<Option<SpotifyCatalogError>>,
+}
+
+impl ScriptedCatalog {
+    pub fn with_tracks(items: Vec<CreatorTrack>) -> Self {
+        let tracks = items
+            .into_iter()
+            .map(|t| (t.spotify_track_id.as_str().to_string(), t))
+            .collect();
+        Self {
+            tracks: Mutex::new(tracks),
+            get_calls: AtomicUsize::new(0),
+            get_error: Mutex::new(None),
+        }
+    }
+}
+
+impl SpotifyCatalogPort for ScriptedCatalog {
+    fn search_tracks<'a>(&'a self, _query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+
+    fn get_track<'a>(&'a self, id: &'a SpotifyTrackId) -> CatalogFuture<'a, Option<CreatorTrack>> {
+        self.get_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(err) = self.get_error.lock().unwrap().clone() {
+            return Box::pin(async move { Err(err) });
+        }
+        let found = self.tracks.lock().unwrap().get(id.as_str()).cloned();
+        Box::pin(async move { Ok(found) })
     }
 }

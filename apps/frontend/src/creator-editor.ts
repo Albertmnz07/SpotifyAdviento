@@ -140,6 +140,26 @@ export interface CreatorEditorCallbacks {
   onUnauthorized: () => void;
 }
 
+function bindLogoutButton(
+  logoutButton: HTMLButtonElement,
+  onLogout: () => Promise<boolean>,
+  setError: (message: string | null) => void,
+): void {
+  logoutButton.addEventListener("click", () => {
+    logoutButton.disabled = true;
+    logoutButton.textContent = "Logging out...";
+    setError(null);
+
+    void onLogout().then((ok) => {
+      if (!ok) {
+        logoutButton.disabled = false;
+        logoutButton.textContent = "Log out";
+        setError("Could not log out right now. Please try again.");
+      }
+    });
+  });
+}
+
 function renderPublishedSuccess(
   container: HTMLElement,
   published: PublishCalendarResponse,
@@ -224,18 +244,14 @@ function renderPublishedSuccess(
     renderCreatorEditor(container, callbacks);
   });
 
-  logoutButton.addEventListener("click", () => {
-    logoutButton.disabled = true;
-    logoutButton.textContent = "Logging out...";
-    errorBanner.hidden = true;
-    void callbacks.onLogout().then((ok) => {
-      if (!ok) {
-        logoutButton.disabled = false;
-        logoutButton.textContent = "Log out";
-        errorBanner.textContent = "Could not log out right now. Please try again.";
-        errorBanner.hidden = false;
-      }
-    });
+  bindLogoutButton(logoutButton, callbacks.onLogout, (message) => {
+    if (!message) {
+      errorBanner.hidden = true;
+      errorBanner.textContent = "";
+    } else {
+      errorBanner.textContent = message;
+      errorBanner.hidden = false;
+    }
   });
 }
 
@@ -377,7 +393,7 @@ export function renderCreatorEditor(
     saveDraftToStorage(draft);
   };
 
-  const renderTimelineAndState = (): void => {
+  const updateSummaryAndControls = () => {
     const readiness = evaluateDraftReadiness(draft);
 
     // Update header summary & controls
@@ -423,6 +439,13 @@ export function renderCreatorEditor(
 
     publishButton.disabled = isPublishing || !readiness.canPublish;
     publishButton.textContent = isPublishing ? "Publishing..." : "Publish Calendar";
+
+    return readiness;
+  };
+
+  const renderTimeline = (options: { focusDrawer?: boolean } = {}): void => {
+    const { focusDrawer = false } = options;
+    const readiness = updateSummaryAndControls();
 
     if (!readiness.range.ok) {
       activeDate = null;
@@ -490,11 +513,12 @@ export function renderCreatorEditor(
           activeDateInThisWeek = date;
         }
 
-        const dayEl = createDayCard(position, assigned, isEditing, isDuplicate);
+        const dayEl = createCalendarDayElement(position, assigned, isEditing, isDuplicate);
         const activateDay = (): void => {
           setPublishError(null);
-          activeDate = activeDate === date ? null : date;
-          renderTimelineAndState();
+          const opening = activeDate !== date;
+          activeDate = opening ? date : null;
+          renderTimeline({ focusDrawer: opening });
         };
 
         dayEl.addEventListener("click", activateDay);
@@ -523,22 +547,24 @@ export function renderCreatorEditor(
               persistDraft();
               activeDate = null;
               setPublishError(null);
-              renderTimelineAndState();
+              renderTimeline();
             },
             onClear: () => {
               delete draft.assignments[selectedDate];
               persistDraft();
               setPublishError(null);
-              renderTimelineAndState();
+              renderTimeline();
             },
             onClose: () => {
               activeDate = null;
-              renderTimelineAndState();
+              renderTimeline();
             },
           },
         );
         weekWrap.append(drawer.element);
-        drawer.focusInput();
+        if (focusDrawer) {
+          drawer.focusInput();
+        }
       }
 
       timeline.append(weekWrap);
@@ -547,32 +573,39 @@ export function renderCreatorEditor(
     timelineMount.replaceChildren(timeline);
   };
 
-  titleInput.addEventListener("input", () => {
-    draft.title = titleInput.value;
+  const applySettingsChange = (update: () => void, rerenderTimeline: boolean): void => {
+    update();
     persistDraft();
     setPublishError(null);
-    renderTimelineAndState();
+    if (rerenderTimeline) {
+      renderTimeline({ focusDrawer: false });
+    } else {
+      updateSummaryAndControls();
+    }
+  };
+
+  titleInput.addEventListener("input", () => {
+    applySettingsChange(() => {
+      draft.title = titleInput.value;
+    }, false);
   });
 
   startInput.addEventListener("change", () => {
-    draft.startDate = startInput.value;
-    persistDraft();
-    setPublishError(null);
-    renderTimelineAndState();
+    applySettingsChange(() => {
+      draft.startDate = startInput.value;
+    }, true);
   });
 
   endInput.addEventListener("change", () => {
-    draft.endDate = endInput.value;
-    persistDraft();
-    setPublishError(null);
-    renderTimelineAndState();
+    applySettingsChange(() => {
+      draft.endDate = endInput.value;
+    }, true);
   });
 
   tzSelect.addEventListener("change", () => {
-    draft.timezone = tzSelect.value;
-    persistDraft();
-    setPublishError(null);
-    renderTimelineAndState();
+    applySettingsChange(() => {
+      draft.timezone = tzSelect.value;
+    }, false);
   });
 
   resetButton.addEventListener("click", () => {
@@ -584,7 +617,7 @@ export function renderCreatorEditor(
     endInput.value = draft.endDate;
     tzSelect.value = draft.timezone;
     setPublishError(null);
-    renderTimelineAndState();
+    renderTimeline();
   });
 
   publishButton.addEventListener("click", () => {
@@ -598,7 +631,7 @@ export function renderCreatorEditor(
 
     isPublishing = true;
     setPublishError(null);
-    renderTimelineAndState();
+    updateSummaryAndControls();
 
     void publishCalendar(draft).then((result) => {
       isPublishing = false;
@@ -614,28 +647,16 @@ export function renderCreatorEditor(
       }
 
       setPublishError(result.message);
-      renderTimelineAndState();
+      updateSummaryAndControls();
     });
   });
 
-  logoutButton.addEventListener("click", () => {
-    logoutButton.disabled = true;
-    logoutButton.textContent = "Logging out...";
-    setPublishError(null);
+  bindLogoutButton(logoutButton, callbacks.onLogout, setPublishError);
 
-    void callbacks.onLogout().then((ok) => {
-      if (!ok) {
-        logoutButton.disabled = false;
-        logoutButton.textContent = "Log out";
-        setPublishError("Could not log out right now. Please try again.");
-      }
-    });
-  });
-
-  renderTimelineAndState();
+  renderTimeline();
 }
 
-function createDayCard(
+function createCalendarDayElement(
   position: WeekStripPosition<ParsedCalendarDate>,
   assigned: CreatorTrack | undefined,
   isEditing: boolean,

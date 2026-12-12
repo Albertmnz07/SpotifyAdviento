@@ -1,13 +1,13 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-use crate::application::calendar::ShareTokenGenerator;
+use crate::application::calendar::ShareLinkGenerator;
 use crate::domain::calendar::ShareLink;
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct CsprngShareTokenGenerator;
+pub struct CsprngShareLinkGenerator;
 
-impl ShareTokenGenerator for CsprngShareTokenGenerator {
+impl ShareLinkGenerator for CsprngShareLinkGenerator {
     fn generate(&self) -> ShareLink {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).expect("OS CSPRNG must provide 128 bits of entropy");

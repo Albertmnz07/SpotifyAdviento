@@ -1,11 +1,10 @@
 mod common;
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use axum::Router;
 use axum::body::Body;
@@ -15,18 +14,18 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use common::{FixedClock, InMemoryCalendarRepository};
-use spotify_adviento::application::calendar::{CalendarRepository, ShareTokenGenerator};
+use common::{FixedClock, InMemoryCalendarRepository, ScriptedCatalog};
+use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::{
-    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort, TrackCache,
+    CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort, TrackCache,
 };
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::SpotifyTrackId;
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
 use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
-use spotify_adviento::infrastructure::share_token::CsprngShareTokenGenerator;
+use spotify_adviento::infrastructure::share_link::CsprngShareLinkGenerator;
 
 const SECRET: &str = "super-secret-creator-key";
 const TRACK_A: &str = "4uLU6hMCjMI75M1A2tKUQC";
@@ -53,42 +52,6 @@ fn creator_track(id: &str, title: &str) -> CreatorTrack {
     }
 }
 
-#[derive(Default)]
-struct ScriptedCatalog {
-    tracks: Mutex<HashMap<String, CreatorTrack>>,
-    get_calls: AtomicUsize,
-    get_error: Mutex<Option<SpotifyCatalogError>>,
-}
-
-impl ScriptedCatalog {
-    fn with_tracks(items: Vec<CreatorTrack>) -> Self {
-        let tracks = items
-            .into_iter()
-            .map(|t| (t.spotify_track_id.as_str().to_string(), t))
-            .collect();
-        Self {
-            tracks: Mutex::new(tracks),
-            get_calls: AtomicUsize::new(0),
-            get_error: Mutex::new(None),
-        }
-    }
-}
-
-impl SpotifyCatalogPort for ScriptedCatalog {
-    fn search_tracks<'a>(&'a self, _query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-
-    fn get_track<'a>(&'a self, id: &'a SpotifyTrackId) -> CatalogFuture<'a, Option<CreatorTrack>> {
-        self.get_calls.fetch_add(1, Ordering::SeqCst);
-        if let Some(err) = self.get_error.lock().unwrap().clone() {
-            return Box::pin(async move { Err(err) });
-        }
-        let found = self.tracks.lock().unwrap().get(id.as_str()).cloned();
-        Box::pin(async move { Ok(found) })
-    }
-}
-
 fn build_app(catalog: Arc<ScriptedCatalog>) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(HealthyDb)));
     let repo: Arc<dyn CalendarRepository> = Arc::new(InMemoryCalendarRepository::empty());
@@ -96,7 +59,7 @@ fn build_app(catalog: Arc<ScriptedCatalog>) -> Router {
         now: Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap(),
     });
     let cache = Arc::new(TrackCache::default());
-    let token_gen: Arc<dyn ShareTokenGenerator> = Arc::new(CsprngShareTokenGenerator);
+    let share_link_gen: Arc<dyn ShareLinkGenerator> = Arc::new(CsprngShareLinkGenerator);
     let catalog_port: Arc<dyn SpotifyCatalogPort> = catalog;
 
     let calendars = CalendarServices::new(
@@ -104,7 +67,7 @@ fn build_app(catalog: Arc<ScriptedCatalog>) -> Router {
         clock,
         Arc::clone(&catalog_port),
         Arc::clone(&cache),
-        token_gen,
+        share_link_gen,
     );
     let creator_tracks = CreatorTrackServices::with_cache(catalog_port, cache);
 
@@ -308,6 +271,23 @@ async fn publish_maps_malformed_validation_unresolvable_and_upstream_errors() {
             "end_date": "2026-12-01",
             "days": [{ "date": "2026-12-01", "spotify_track_id": TRACK_A }],
             "unexpected": true
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "INVALID_REQUEST");
+    validate_schema("ApiError", &body);
+
+    // 2b. Explicit "timezone": null -> 400 INVALID_REQUEST
+    let (status, _, body) = post_publish(
+        &app,
+        Some(&cookie),
+        json!({
+            "timezone": null,
+            "start_date": "2026-12-01",
+            "end_date": "2026-12-01",
+            "days": [{ "date": "2026-12-01", "spotify_track_id": TRACK_A }]
         })
         .to_string(),
     )

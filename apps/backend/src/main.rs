@@ -4,7 +4,7 @@ use std::sync::Arc;
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
-use spotify_adviento::application::calendar::{CalendarRepository, ShareTokenGenerator};
+use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::TrackCache;
 use spotify_adviento::application::health::CheckHealth;
@@ -16,7 +16,7 @@ use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
 use spotify_adviento::infrastructure::postgres::{
     PostgresCalendarRepository, PostgresHealthCheck, run_migrations,
 };
-use spotify_adviento::infrastructure::share_token::CsprngShareTokenGenerator;
+use spotify_adviento::infrastructure::share_link::CsprngShareLinkGenerator;
 use spotify_adviento::infrastructure::spotify::{SpotifyCredentials, SpotifyWebApiCatalog};
 
 #[tokio::main]
@@ -48,14 +48,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .into_port();
     let track_cache = Arc::new(TrackCache::default());
-    let token_generator: Arc<dyn ShareTokenGenerator> = Arc::new(CsprngShareTokenGenerator);
+    let share_link_generator: Arc<dyn ShareLinkGenerator> = Arc::new(CsprngShareLinkGenerator);
 
     let calendars = CalendarServices::new(
         calendar_repo,
         clock,
         Arc::clone(&catalog),
         Arc::clone(&track_cache),
-        token_generator,
+        share_link_generator,
     );
 
     let app = build_router(

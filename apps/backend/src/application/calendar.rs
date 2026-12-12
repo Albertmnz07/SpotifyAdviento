@@ -60,7 +60,7 @@ pub trait CalendarRepository: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + 'a>>;
 }
 
-pub trait ShareTokenGenerator: Send + Sync {
+pub trait ShareLinkGenerator: Send + Sync {
     fn generate(&self) -> ShareLink;
 }
 
@@ -94,7 +94,7 @@ pub struct PublishCalendar {
     catalog: Arc<dyn SpotifyCatalogPort>,
     tracks_cache: Arc<TrackCache>,
     clock: Arc<dyn Clock>,
-    token_generator: Arc<dyn ShareTokenGenerator>,
+    share_link_generator: Arc<dyn ShareLinkGenerator>,
 }
 
 impl PublishCalendar {
@@ -103,14 +103,14 @@ impl PublishCalendar {
         catalog: Arc<dyn SpotifyCatalogPort>,
         tracks_cache: Arc<TrackCache>,
         clock: Arc<dyn Clock>,
-        token_generator: Arc<dyn ShareTokenGenerator>,
+        share_link_generator: Arc<dyn ShareLinkGenerator>,
     ) -> Self {
         Self {
             repository,
             catalog,
             tracks_cache,
             clock,
-            token_generator,
+            share_link_generator,
         }
     }
 
@@ -203,7 +203,7 @@ impl PublishCalendar {
             resolved_tracks.insert(assignment.spotify_track_id.clone(), track);
         }
 
-        let share_link = self.token_generator.generate();
+        let share_link = self.share_link_generator.generate();
         let synced_at = self.clock.now_utc();
         let days = assignments
             .into_iter()

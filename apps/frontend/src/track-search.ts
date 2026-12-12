@@ -136,7 +136,6 @@ export interface TrackSearchOptions {
 export interface TrackSearchHandle {
   element: HTMLElement;
   focusInput: () => void;
-  reset: () => void;
 }
 
 /**
@@ -275,12 +274,6 @@ export function createTrackSearch(options: TrackSearchOptions): TrackSearchHandl
     element: section,
     focusInput: () => {
       input.focus();
-    },
-    reset: () => {
-      clearTimeout(timer);
-      inflight?.abort();
-      input.value = "";
-      clearOutput();
     },
   };
 }

@@ -20,7 +20,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::application::calendar::{
     CalendarRepository, DiscoverCalendarDay, DiscoverCalendarDayError, GetCalendarByShareLink,
     GetCalendarError, PublishCalendar, PublishCalendarDayInput, PublishCalendarError,
-    PublishCalendarInput, ShareTokenGenerator,
+    PublishCalendarInput, ShareLinkGenerator,
 };
 use crate::application::clock::Clock;
 use crate::application::creator_tracks::{SpotifyCatalogPort, TrackCache};
@@ -49,7 +49,7 @@ impl CalendarServices {
         clock: Arc<dyn Clock>,
         catalog: Arc<dyn SpotifyCatalogPort>,
         tracks_cache: Arc<TrackCache>,
-        token_generator: Arc<dyn ShareTokenGenerator>,
+        share_link_generator: Arc<dyn ShareLinkGenerator>,
     ) -> Self {
         Self {
             get_calendar: Arc::new(GetCalendarByShareLink::new(
@@ -65,7 +65,7 @@ impl CalendarServices {
                 catalog,
                 tracks_cache,
                 clock,
-                token_generator,
+                share_link_generator,
             )),
         }
     }
@@ -168,10 +168,18 @@ struct PublishCalendarDayDto {
     spotify_track_id: String,
 }
 
+fn deserialize_non_null_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PublishCalendarRequestDto {
     title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_non_null_string")]
     timezone: Option<String>,
     start_date: String,
     end_date: String,

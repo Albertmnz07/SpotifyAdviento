@@ -1,19 +1,18 @@
 mod common;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use chrono::{NaiveDate, TimeZone, Utc};
 
-use common::{FixedClock, InMemoryCalendarRepository};
+use common::{FixedClock, InMemoryCalendarRepository, ScriptedCatalog};
 use spotify_adviento::application::calendar::{
     CalendarRepository, PublishCalendar, PublishCalendarDayInput, PublishCalendarError,
-    PublishCalendarInput, ShareTokenGenerator,
+    PublishCalendarInput, ShareLinkGenerator,
 };
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::{
-    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort, TrackCache,
+    CreatorTrack, SpotifyCatalogError, TrackCache,
 };
 use spotify_adviento::domain::calendar::{ShareLink, SpotifyTrackId};
 
@@ -22,9 +21,9 @@ const TRACK_A: &str = "4uLU6hMCjMI75M1A2tKUQC";
 const TRACK_B: &str = "11dFghVXANMlKmJXsNCbNl";
 const TRACK_MISSING: &str = "9999999999999999999999";
 
-struct FixedTokenGenerator(String);
+struct FixedShareLinkGenerator(String);
 
-impl ShareTokenGenerator for FixedTokenGenerator {
+impl ShareLinkGenerator for FixedShareLinkGenerator {
     fn generate(&self) -> ShareLink {
         ShareLink::parse(&self.0).expect("test token must be valid 22-char base64url")
     }
@@ -40,42 +39,6 @@ fn creator_track(id: &str, title: &str, artist: &str) -> CreatorTrack {
     }
 }
 
-#[derive(Default)]
-struct ScriptedCatalog {
-    tracks: Mutex<HashMap<String, CreatorTrack>>,
-    get_calls: AtomicUsize,
-    get_error: Mutex<Option<SpotifyCatalogError>>,
-}
-
-impl ScriptedCatalog {
-    fn with_tracks(items: Vec<CreatorTrack>) -> Self {
-        let tracks = items
-            .into_iter()
-            .map(|t| (t.spotify_track_id.as_str().to_string(), t))
-            .collect();
-        Self {
-            tracks: Mutex::new(tracks),
-            get_calls: AtomicUsize::new(0),
-            get_error: Mutex::new(None),
-        }
-    }
-}
-
-impl SpotifyCatalogPort for ScriptedCatalog {
-    fn search_tracks<'a>(&'a self, _query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-
-    fn get_track<'a>(&'a self, id: &'a SpotifyTrackId) -> CatalogFuture<'a, Option<CreatorTrack>> {
-        self.get_calls.fetch_add(1, Ordering::SeqCst);
-        if let Some(err) = self.get_error.lock().unwrap().clone() {
-            return Box::pin(async move { Err(err) });
-        }
-        let found = self.tracks.lock().unwrap().get(id.as_str()).cloned();
-        Box::pin(async move { Ok(found) })
-    }
-}
-
 fn build_use_case(
     repo: Arc<InMemoryCalendarRepository>,
     catalog: Arc<ScriptedCatalog>,
@@ -84,9 +47,9 @@ fn build_use_case(
     let clock: Arc<dyn Clock> = Arc::new(FixedClock {
         now: Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap(),
     });
-    let tokens: Arc<dyn ShareTokenGenerator> =
-        Arc::new(FixedTokenGenerator(TOKEN_FIXED.to_string()));
-    PublishCalendar::new(repo, catalog, cache, clock, tokens)
+    let share_link_generator: Arc<dyn ShareLinkGenerator> =
+        Arc::new(FixedShareLinkGenerator(TOKEN_FIXED.to_string()));
+    PublishCalendar::new(repo, catalog, cache, clock, share_link_generator)
 }
 
 #[tokio::test]

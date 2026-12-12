@@ -17,7 +17,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
-use spotify_adviento::application::calendar::{CalendarRepository, ShareTokenGenerator};
+use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::TrackCache;
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
@@ -28,7 +28,7 @@ use spotify_adviento::domain::calendar::{
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
 use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
-use spotify_adviento::infrastructure::share_token::CsprngShareTokenGenerator;
+use spotify_adviento::infrastructure::share_link::CsprngShareLinkGenerator;
 
 struct FakeHealthCheck {
     healthy: bool,
@@ -75,7 +75,7 @@ fn build_test_router_with_auth(
         clock,
         Arc::new(EmptyCatalog),
         Arc::new(TrackCache::default()),
-        Arc::new(CsprngShareTokenGenerator) as Arc<dyn ShareTokenGenerator>,
+        Arc::new(CsprngShareLinkGenerator) as Arc<dyn ShareLinkGenerator>,
     );
     build_router(
         check_health,
@@ -99,7 +99,7 @@ fn build_test_router_with_calendar(
         clock,
         Arc::new(EmptyCatalog),
         Arc::new(TrackCache::default()),
-        Arc::new(CsprngShareTokenGenerator) as Arc<dyn ShareTokenGenerator>,
+        Arc::new(CsprngShareLinkGenerator) as Arc<dyn ShareLinkGenerator>,
     );
     build_router(
         check_health,
