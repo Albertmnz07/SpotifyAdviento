@@ -1,0 +1,28 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+!.env.prod.example
+
+# Rust build artifacts
+target/
+apps/backend/target/
+**/*.rs.bk
+*.pdb
+
+# Frontend dependencies & build artifacts (rebuilt in Stage 1)
+node_modules/
+apps/frontend/node_modules/
+apps/frontend/dist/
+*.tsbuildinfo
+
+# Logs, temp files, editor files
+*.log
+*.tmp
+*.temp
+.cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
