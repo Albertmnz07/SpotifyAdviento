@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sqlx::postgres::PgPoolOptions;
@@ -5,6 +6,7 @@ use tracing_subscriber::EnvFilter;
 
 use spotify_adviento::application::health::CheckHealth;
 use spotify_adviento::infrastructure::config::AppConfig;
+use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::build_router;
 use spotify_adviento::infrastructure::postgres::PostgresHealthCheck;
 
@@ -26,7 +28,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let health_port = Arc::new(PostgresHealthCheck::new(pool));
     let check_health = Arc::new(CheckHealth::new(health_port));
 
-    let app = build_router(check_health, config.static_dir.clone());
+    let auth_config = CreatorAuthConfig::new(config.creator_secret.clone(), config.cookie_secure);
+    let app = build_router(check_health, config.static_dir.clone(), auth_config);
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
 
     tracing::info!(
@@ -35,6 +38,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "listening"
     );
 
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

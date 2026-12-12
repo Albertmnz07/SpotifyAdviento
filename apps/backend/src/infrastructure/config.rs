@@ -6,6 +6,8 @@ pub struct AppConfig {
     pub database_url: String,
     pub bind_addr: String,
     pub static_dir: PathBuf,
+    pub creator_secret: String,
+    pub cookie_secure: bool,
 }
 
 impl AppConfig {
@@ -17,11 +19,32 @@ impl AppConfig {
             env::var("STATIC_DIR").unwrap_or_else(|_| "apps/frontend/dist".to_string());
         let static_dir = resolve_static_dir(&raw_static_dir);
 
+        let creator_secret = env::var("CREATOR_SECRET")
+            .map_err(|_| "CREATOR_SECRET environment variable is required".to_string())?;
+        if creator_secret.trim().is_empty() {
+            return Err("CREATOR_SECRET environment variable must not be empty".to_string());
+        }
+
+        let cookie_secure = parse_cookie_secure(env::var("COOKIE_SECURE").ok().as_deref())?;
+
         Ok(Self {
             database_url,
             bind_addr,
             static_dir,
+            creator_secret,
+            cookie_secure,
         })
+    }
+}
+
+pub fn parse_cookie_secure(raw: Option<&str>) -> Result<bool, String> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(false),
+        Some(value) if value.eq_ignore_ascii_case("true") || value == "1" => Ok(true),
+        Some(value) if value.eq_ignore_ascii_case("false") || value == "0" => Ok(false),
+        Some(other) => Err(format!(
+            "COOKIE_SECURE must be a boolean ('true' or 'false'), got '{other}'"
+        )),
     }
 }
 
@@ -37,4 +60,21 @@ fn resolve_static_dir(raw: &str) -> PathBuf {
     }
 
     direct
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cookie_secure;
+
+    #[test]
+    fn parse_cookie_secure_handles_defaults_booleans_and_errors() {
+        assert_eq!(parse_cookie_secure(None), Ok(false));
+        assert_eq!(parse_cookie_secure(Some("")), Ok(false));
+        assert_eq!(parse_cookie_secure(Some("false")), Ok(false));
+        assert_eq!(parse_cookie_secure(Some("0")), Ok(false));
+        assert_eq!(parse_cookie_secure(Some("true")), Ok(true));
+        assert_eq!(parse_cookie_secure(Some("TRUE")), Ok(true));
+        assert_eq!(parse_cookie_secure(Some("1")), Ok(true));
+        assert!(parse_cookie_secure(Some("yes")).is_err());
+    }
 }

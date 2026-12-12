@@ -9,6 +9,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
+use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::build_router;
 
 struct FakeHealthCheck {
@@ -41,9 +42,23 @@ fn default_static_dir() -> PathBuf {
         .join("dist")
 }
 
-fn build_test_router(healthy: bool, static_dir: PathBuf) -> Router {
+const TEST_CREATOR_SECRET: &str = "super-secret-creator-key";
+
+fn build_test_router_with_auth(
+    healthy: bool,
+    static_dir: PathBuf,
+    auth_config: CreatorAuthConfig,
+) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck { healthy })));
-    build_router(check_health, static_dir)
+    build_router(check_health, static_dir, auth_config)
+}
+
+fn build_test_router(healthy: bool, static_dir: PathBuf) -> Router {
+    build_test_router_with_auth(
+        healthy,
+        static_dir,
+        CreatorAuthConfig::new(TEST_CREATOR_SECRET, false),
+    )
 }
 
 async fn get_json(healthy: bool, uri: &str) -> (StatusCode, Value) {
@@ -204,4 +219,373 @@ async fn spa_routes_and_static_assets_serve_html_and_es_modules() {
     assert_eq!(asset_response.status(), StatusCode::OK);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+async fn send_json_request(
+    app: Router,
+    request: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        content_type.starts_with("application/json"),
+        "expected application/json Content-Type, got: {content_type}"
+    );
+    let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let payload: Value = serde_json::from_slice(&body_bytes).expect("response must be valid JSON");
+    (status, headers, payload)
+}
+
+fn post_session_request(raw_body: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/api/creator/session")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(raw_body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn get_creator_session_without_cookie_returns_200_unauthenticated() {
+    let (status, payload) = get_json(true, "/api/creator/session").await;
+
+    assert_eq!(status, StatusCode::OK);
+    validate_against_definition("CreatorSessionResponse", &payload);
+    assert_eq!(payload["authenticated"], false);
+}
+
+#[tokio::test]
+async fn post_creator_session_rejects_invalid_payloads_with_400_invalid_request() {
+    let invalid_bodies = [
+        "not-json",
+        "{}",
+        r#"{"secret":""}"#,
+        r#"{"secret":"super-secret-creator-key","extra":true}"#,
+    ];
+
+    for raw_body in invalid_bodies {
+        let app = build_test_router(true, default_static_dir());
+        let (status, headers, payload) =
+            send_json_request(app, post_session_request(raw_body)).await;
+
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "expected 400 for body: {raw_body}"
+        );
+        assert!(headers.get(header::SET_COOKIE).is_none());
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "INVALID_REQUEST");
+    }
+}
+
+#[tokio::test]
+async fn post_creator_session_rejects_wrong_secret_with_401_unauthorized() {
+    let app = build_test_router(true, default_static_dir());
+    let (status, headers, payload) =
+        send_json_request(app, post_session_request(r#"{"secret":"wrong-secret"}"#)).await;
+
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(headers.get(header::SET_COOKIE).is_none());
+    validate_against_definition("ApiError", &payload);
+    assert_eq!(payload["code"], "UNAUTHORIZED");
+}
+
+#[tokio::test]
+async fn post_creator_session_valid_secret_sets_cookie_and_authenticates_subsequent_session_check()
+{
+    for cookie_secure in [false, true] {
+        let auth_config = CreatorAuthConfig::new(TEST_CREATOR_SECRET, cookie_secure);
+        let app = build_test_router_with_auth(true, default_static_dir(), auth_config);
+        let (status, headers, payload) = send_json_request(
+            app.clone(),
+            post_session_request(&format!(r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#)),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK);
+        validate_against_definition("CreatorSessionResponse", &payload);
+        assert_eq!(payload["authenticated"], true);
+
+        let set_cookie = headers
+            .get(header::SET_COOKIE)
+            .expect("expected Set-Cookie header")
+            .to_str()
+            .unwrap();
+        assert!(set_cookie.starts_with("creator_session="));
+        assert!(set_cookie.contains("; HttpOnly"));
+        assert!(set_cookie.contains("; SameSite=Lax"));
+        assert!(set_cookie.contains("; Path=/api/creator"));
+        assert!(set_cookie.contains("; Max-Age=604800"));
+        assert_eq!(set_cookie.contains("; Secure"), cookie_secure);
+
+        let cookie_pair = set_cookie.split(';').next().unwrap();
+        let (check_status, _, check_payload) = send_json_request(
+            app,
+            Request::builder()
+                .uri("/api/creator/session")
+                .header(header::COOKIE, cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+
+        assert_eq!(check_status, StatusCode::OK);
+        validate_against_definition("CreatorSessionResponse", &check_payload);
+        assert_eq!(check_payload["authenticated"], true);
+    }
+}
+
+#[tokio::test]
+async fn rotating_creator_secret_invalidates_existing_session_cookies() {
+    let app_old = build_test_router_with_auth(
+        true,
+        default_static_dir(),
+        CreatorAuthConfig::new("old-secret-value", false),
+    );
+    let (status, headers, _) = send_json_request(
+        app_old,
+        post_session_request(r#"{"secret":"old-secret-value"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie_pair = headers
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let app_rotated = build_test_router_with_auth(
+        true,
+        default_static_dir(),
+        CreatorAuthConfig::new("new-rotated-secret", false),
+    );
+    let (check_status, _, check_payload) = send_json_request(
+        app_rotated,
+        Request::builder()
+            .uri("/api/creator/session")
+            .header(header::COOKIE, cookie_pair)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+
+    assert_eq!(check_status, StatusCode::OK);
+    validate_against_definition("CreatorSessionResponse", &check_payload);
+    assert_eq!(check_payload["authenticated"], false);
+}
+
+#[tokio::test]
+async fn tampered_or_expired_session_cookie_is_rejected_as_unauthenticated() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let now = Arc::new(AtomicU64::new(1_700_000_000));
+    let clock_for_auth = Arc::clone(&now);
+    let auth_config = CreatorAuthConfig::new(TEST_CREATOR_SECRET, false)
+        .with_now_unix(Arc::new(move || clock_for_auth.load(Ordering::Relaxed)));
+    let app = build_test_router_with_auth(true, default_static_dir(), auth_config);
+
+    let (status, headers, _) = send_json_request(
+        app.clone(),
+        post_session_request(&format!(r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let cookie_pair = headers
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // Tampered cookie (alter last character)
+    let mut tampered = cookie_pair.clone();
+    let replacement = if tampered.ends_with('A') { 'B' } else { 'A' };
+    tampered.pop();
+    tampered.push(replacement);
+
+    let (tampered_status, _, tampered_payload) = send_json_request(
+        app.clone(),
+        Request::builder()
+            .uri("/api/creator/session")
+            .header(header::COOKIE, tampered)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(tampered_status, StatusCode::OK);
+    validate_against_definition("CreatorSessionResponse", &tampered_payload);
+    assert_eq!(tampered_payload["authenticated"], false);
+
+    // Advance clock past 7-day TTL (604800 seconds)
+    now.store(1_700_000_000 + 604_800, Ordering::Relaxed);
+    let (expired_status, _, expired_payload) = send_json_request(
+        app,
+        Request::builder()
+            .uri("/api/creator/session")
+            .header(header::COOKIE, cookie_pair)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(expired_status, StatusCode::OK);
+    validate_against_definition("CreatorSessionResponse", &expired_payload);
+    assert_eq!(expired_payload["authenticated"], false);
+}
+
+#[tokio::test]
+async fn post_creator_session_rate_limits_repeated_failed_attempts_with_429() {
+    let app = build_test_router(true, default_static_dir());
+
+    for attempt in 0..5 {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/creator/session")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-forwarded-for", "203.0.113.10")
+            .body(Body::from(r#"{"secret":"wrong-guess"}"#))
+            .unwrap();
+        let (status, _, payload) = send_json_request(app.clone(), req).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "attempt {attempt} should return 401"
+        );
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "UNAUTHORIZED");
+    }
+
+    // 6th attempt from same client is rate-limited even with the right secret
+    let blocked_req = Request::builder()
+        .method("POST")
+        .uri("/api/creator/session")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", "203.0.113.10")
+        .body(Body::from(format!(
+            r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#
+        )))
+        .unwrap();
+    let (blocked_status, blocked_headers, blocked_payload) =
+        send_json_request(app.clone(), blocked_req).await;
+    assert_eq!(blocked_status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked_headers.get(header::SET_COOKIE).is_none());
+    assert!(blocked_headers.get(header::RETRY_AFTER).is_some());
+    validate_against_definition("ApiError", &blocked_payload);
+    assert_eq!(blocked_payload["code"], "RATE_LIMITED");
+
+    // Another client is not affected by the first client's rate limit
+    let other_client_req = Request::builder()
+        .method("POST")
+        .uri("/api/creator/session")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", "203.0.113.20")
+        .body(Body::from(format!(
+            r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#
+        )))
+        .unwrap();
+    let (other_status, _, other_payload) = send_json_request(app, other_client_req).await;
+    assert_eq!(other_status, StatusCode::OK);
+    validate_against_definition("CreatorSessionResponse", &other_payload);
+    assert_eq!(other_payload["authenticated"], true);
+}
+
+#[tokio::test]
+async fn delete_creator_session_clears_cookie_and_returns_204() {
+    for cookie_secure in [false, true] {
+        let auth_config = CreatorAuthConfig::new(TEST_CREATOR_SECRET, cookie_secure);
+        let app = build_test_router_with_auth(true, default_static_dir(), auth_config);
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/creator/session")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let set_cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .expect("expected Set-Cookie header on logout")
+            .to_str()
+            .unwrap();
+        assert!(set_cookie.starts_with("creator_session=;"));
+        assert!(set_cookie.contains("; HttpOnly"));
+        assert!(set_cookie.contains("; SameSite=Lax"));
+        assert!(set_cookie.contains("; Path=/api/creator"));
+        assert!(set_cookie.contains("; Max-Age=0"));
+        assert_eq!(set_cookie.contains("; Secure"), cookie_secure);
+
+        let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(body_bytes.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn protected_creator_routes_require_valid_session_cookie() {
+    let app = build_test_router(true, default_static_dir());
+
+    for (method, uri) in [
+        ("GET", "/api/creator/tracks/search?q=test"),
+        ("GET", "/api/creator/tracks/4cOdK2wGLETKBW3PvgPWqT"),
+        ("POST", "/api/creator/calendars"),
+    ] {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _, payload) = send_json_request(app.clone(), req).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "expected 401 for unauthenticated {method} {uri}"
+        );
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "UNAUTHORIZED");
+    }
+
+    // Login to get a valid session cookie
+    let (login_status, login_headers, _) = send_json_request(
+        app.clone(),
+        post_session_request(&format!(r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#)),
+    )
+    .await;
+    assert_eq!(login_status, StatusCode::OK);
+    let cookie_pair = login_headers
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // Authenticated request passes the auth middleware (reaches 404 until #15 adds the route)
+    let auth_req = Request::builder()
+        .method("GET")
+        .uri("/api/creator/tracks/search?q=test")
+        .header(header::COOKIE, cookie_pair)
+        .body(Body::empty())
+        .unwrap();
+    let (auth_status, _, auth_payload) = send_json_request(app, auth_req).await;
+    assert_eq!(auth_status, StatusCode::NOT_FOUND);
+    validate_against_definition("ApiError", &auth_payload);
+    assert_eq!(auth_payload["code"], "NOT_FOUND");
 }

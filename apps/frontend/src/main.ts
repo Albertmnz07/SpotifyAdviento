@@ -1,4 +1,5 @@
 import type { ApiError, HealthResponse } from "./contracts/api.js";
+import { mountCreatorView } from "./creator.js";
 
 type AppRoute = { kind: "creator" } | { kind: "visitor"; shareLink: string } | { kind: "home" };
 
@@ -46,21 +47,15 @@ async function fetchHealthStatus(): Promise<string> {
 }
 
 function renderShell(container: HTMLElement, route: AppRoute): void {
+  if (route.kind === "creator") {
+    mountCreatorView(container);
+    return;
+  }
+
   const card = document.createElement("section");
   card.className = "shell-card";
 
-  if (route.kind === "creator") {
-    document.title = "Creator — Musical Advent Calendar";
-    card.append(
-      createElement("p", "shell-kicker", "Creator Workspace"),
-      createElement("h1", "shell-title", "Create a Musical Advent Calendar"),
-      createElement(
-        "p",
-        "shell-description",
-        "Curate a contiguous 1–31 day countdown and publish a Share Link.",
-      ),
-    );
-  } else if (route.kind === "visitor") {
+  if (route.kind === "visitor") {
     document.title = "Calendar — Musical Advent Calendar";
     card.append(
       createElement("p", "shell-kicker", "Visitor Share Link"),
