@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::application::clock::Clock;
 use crate::domain::calendar::{
-    CalendarView, DiscoveredCalendarDay, ShareLink, StoredCalendar, parse_calendar_date,
+    CalendarView, DayDiscoveryError, DiscoveredCalendarDay, ShareLink, StoredCalendar,
+    parse_calendar_date,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,20 +115,15 @@ impl DiscoverCalendarDay {
             return Err(DiscoverCalendarDayError::NotFound);
         };
 
-        if date < calendar.start_date || date > calendar.end_date {
-            return Err(DiscoverCalendarDayError::NotFound);
-        }
+        let outcome =
+            calendar
+                .discover_day(date, self.clock.now_utc())
+                .map_err(|err| match err {
+                    DayDiscoveryError::NotFound => DiscoverCalendarDayError::NotFound,
+                    DayDiscoveryError::Locked => DiscoverCalendarDayError::Locked,
+                })?;
 
-        let Some(day) = calendar.days.into_iter().find(|d| d.date == date) else {
-            return Err(DiscoverCalendarDayError::NotFound);
-        };
-
-        let current_date = calendar.timezone.current_date(self.clock.now_utc());
-        if day.discovered_at.is_none() && day.date > current_date {
-            return Err(DiscoverCalendarDayError::Locked);
-        }
-
-        if day.discovered_at.is_none() {
+        if outcome.newly_discovered {
             self.repository
                 .mark_day_discovered(calendar.id, date)
                 .await
@@ -136,9 +132,6 @@ impl DiscoverCalendarDay {
                 })?;
         }
 
-        Ok(DiscoveredCalendarDay {
-            date: day.date,
-            track: day.track,
-        })
+        Ok(outcome.day)
     }
 }

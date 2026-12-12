@@ -555,6 +555,12 @@ body {
   color: var(--muted);
 }
 
+.spotify-attribution-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .spotify-attribution {
   font-size: 10px;
   font-weight: 600;

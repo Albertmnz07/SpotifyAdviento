@@ -119,6 +119,15 @@ function loadSpotifyIframeApi(): Promise<SpotifyIframeApi> {
   return iframeApiPromise;
 }
 
+function teardownController(controller: SpotifyEmbedController): void {
+  try {
+    controller.pause();
+    controller.destroy?.();
+  } catch {
+    // Ignore teardown errors on stale or already-detached controllers.
+  }
+}
+
 export class SpotifyEmbedManager {
   private activeController: SpotifyEmbedController | null = null;
   private activeWeekIndex: number | null = null;
@@ -172,12 +181,7 @@ export class SpotifyEmbedManager {
         },
         (controller) => {
           if (currentRequestId !== this.requestId || !mountEl.isConnected) {
-            try {
-              controller.pause();
-              controller.destroy?.();
-            } catch {
-              // Ignore teardown errors on stale controllers.
-            }
+            teardownController(controller);
             return;
           }
 
@@ -207,12 +211,7 @@ export class SpotifyEmbedManager {
 
   private destroyController(): void {
     if (this.activeController) {
-      try {
-        this.activeController.pause();
-        this.activeController.destroy?.();
-      } catch {
-        // Ignore teardown errors if iframe is already detached.
-      }
+      teardownController(this.activeController);
       this.activeController = null;
     }
     if (this.activeMountEl) {

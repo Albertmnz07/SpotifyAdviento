@@ -189,6 +189,45 @@ impl StoredCalendar {
             days,
         }
     }
+
+    pub fn discover_day(
+        &self,
+        date: NaiveDate,
+        now_utc: DateTime<Utc>,
+    ) -> Result<DayDiscoveryOutcome, DayDiscoveryError> {
+        if date < self.start_date || date > self.end_date {
+            return Err(DayDiscoveryError::NotFound);
+        }
+
+        let Some(day) = self.days.iter().find(|d| d.date == date) else {
+            return Err(DayDiscoveryError::NotFound);
+        };
+
+        let current_date = self.timezone.current_date(now_utc);
+        if day.discovered_at.is_none() && day.date > current_date {
+            return Err(DayDiscoveryError::Locked);
+        }
+
+        Ok(DayDiscoveryOutcome {
+            day: DiscoveredCalendarDay {
+                date: day.date,
+                track: day.track.clone(),
+            },
+            newly_discovered: day.discovered_at.is_none(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DayDiscoveryError {
+    NotFound,
+    Locked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayDiscoveryOutcome {
+    pub day: DiscoveredCalendarDay,
+    pub newly_discovered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

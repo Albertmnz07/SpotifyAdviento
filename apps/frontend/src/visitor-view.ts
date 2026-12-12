@@ -170,13 +170,14 @@ function populateCalendarDayElement(
   dayEl.append(trackRow);
 
   const footer = createElement("div", "status-footer");
-  footer.append(
-    createElement(
-      "span",
-      track.is_available ? "spotify-attribution" : "spotify-attribution unavailable",
-      track.is_available ? "Spotify" : "Unavailable",
-    ),
-  );
+  const attributionGroup = createElement("span", "spotify-attribution-group");
+  attributionGroup.append(createElement("span", "spotify-attribution", "Spotify"));
+  if (!track.is_available) {
+    attributionGroup.append(
+      createElement("span", "spotify-attribution unavailable", "Unavailable"),
+    );
+  }
+  footer.append(attributionGroup);
 
   const openLink = createElement("a", "open-spotify-link", "Open in Spotify");
   openLink.href = track.spotify_url;
@@ -252,8 +253,7 @@ function updateDrawerMetadata(drawer: MountedDrawer, discoveredDay: DiscoveredCa
     drawer.unavailableEl.textContent = "";
   } else {
     drawer.unavailableEl.hidden = false;
-    drawer.unavailableEl.textContent =
-      "This Track may be unavailable for playback in your region on Spotify.";
+    drawer.unavailableEl.textContent = "This Track is currently unavailable on Spotify.";
   }
 }
 
@@ -363,47 +363,35 @@ function renderCalendar(
     );
   };
 
-  const syncPlayingDate = (nextPlayingDate: string | null): void => {
+  const setPlayback = (nextState: PlaybackSlice): void => {
     const previousPlayingDate = playback.playingDate;
-    if (previousPlayingDate === nextPlayingDate) {
+    playback = nextState;
+    if (previousPlayingDate === nextState.playingDate) {
       return;
     }
     if (previousPlayingDate) {
       refreshDayElement(previousPlayingDate);
     }
-    if (nextPlayingDate) {
-      refreshDayElement(nextPlayingDate);
+    if (nextState.playingDate) {
+      refreshDayElement(nextState.playingDate);
     }
   };
 
   const closeDrawer = (): void => {
     embedManager.stop();
-    const previousPlayingDate = playback.playingDate;
-    playback = INITIAL_PLAYBACK_SLICE;
     if (activeDrawer) {
       activeDrawer.drawerEl.remove();
       activeDrawer = null;
     }
-    if (previousPlayingDate) {
-      refreshDayElement(previousPlayingDate);
-    }
+    setPlayback(INITIAL_PLAYBACK_SLICE);
   };
 
   const handlePlaybackUpdate = (event: PlaybackUpdateEvent): void => {
-    const previousPlayingDate = playback.playingDate;
-    const nextState = onPlaybackUpdate(playback, event);
-    playback = nextState;
-    if (previousPlayingDate !== nextState.playingDate && previousPlayingDate) {
-      refreshDayElement(previousPlayingDate);
-    }
+    setPlayback(onPlaybackUpdate(playback, event));
   };
 
   const openAndPlayDay = (discoveredDay: DiscoveredCalendarDay, weekIndex: number): void => {
-    const previousPlayingDate = playback.playingDate;
-    playback = startPlayback(discoveredDay.date);
-    if (previousPlayingDate && previousPlayingDate !== discoveredDay.date) {
-      refreshDayElement(previousPlayingDate);
-    }
+    setPlayback(startPlayback(discoveredDay.date));
     refreshDayElement(discoveredDay.date);
 
     const targetWeekWrap = weekWraps[weekIndex];
@@ -480,7 +468,6 @@ function renderCalendar(
     } finally {
       discoveringDates.delete(date);
       refreshDayElement(date);
-      syncPlayingDate(playback.playingDate);
     }
   };
 

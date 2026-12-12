@@ -1,21 +1,16 @@
+mod common;
+
 use std::sync::Arc;
 
 use chrono::{NaiveDate, TimeZone, Utc};
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
+use common::FixedClock;
 use spotify_adviento::application::calendar::{CalendarRepository, DiscoverCalendarDay};
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::domain::calendar::ShareLink;
 use spotify_adviento::infrastructure::postgres::{PostgresCalendarRepository, run_migrations};
-
-struct FixedClock(chrono::DateTime<Utc>);
-
-impl Clock for FixedClock {
-    fn now_utc(&self) -> chrono::DateTime<Utc> {
-        self.0
-    }
-}
 
 fn test_database_url() -> String {
     if dotenvy::dotenv().is_err() {
@@ -373,9 +368,9 @@ async fn postgres_discovery_is_idempotent_under_repeated_and_concurrent_mutation
     );
 
     // 2. Concurrent simultaneous discoveries on day_2 all succeed cleanly.
-    let clock: Arc<dyn Clock> = Arc::new(FixedClock(
-        Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
-    ));
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock {
+        now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
+    });
     let use_case = DiscoverCalendarDay::new(Arc::clone(&repo), clock);
 
     let (r1, r2, r3, r4) = tokio::join!(

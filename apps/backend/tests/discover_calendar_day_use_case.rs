@@ -199,21 +199,21 @@ async fn discover_calendar_day_enforces_exact_validation_precedence() {
         }),
     );
 
-    // (1) Malformed date wins over malformed/unknown token.
+    // (1) Malformed date wins over malformed/unknown share link.
     for bad_date in ["not-a-date", "2026-12-5", "2026-02-30", "2026-12-05extra"] {
         assert_eq!(
-            use_case.execute("malformed-token", bad_date).await,
+            use_case.execute("malformed-share-link", bad_date).await,
             Err(DiscoverCalendarDayError::InvalidDate),
-            "bad date {bad_date} must fail with InvalidDate before token lookup"
+            "bad date {bad_date} must fail with InvalidDate before share link lookup"
         );
     }
 
-    // (2) Unknown or malformed token -> NotFound.
-    for bad_token in ["short", "UnknownValid22CharTokn"] {
+    // (2) Unknown or malformed share link -> NotFound.
+    for bad_share_link in ["short", "UnknownValid22CharLink"] {
         assert_eq!(
-            use_case.execute(bad_token, "2026-12-05").await,
+            use_case.execute(bad_share_link, "2026-12-05").await,
             Err(DiscoverCalendarDayError::NotFound),
-            "bad token {bad_token} must fail with NotFound"
+            "bad share link {bad_share_link} must fail with NotFound"
         );
     }
 

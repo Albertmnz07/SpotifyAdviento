@@ -16,8 +16,10 @@ use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::application::calendar::{
-    DiscoverCalendarDay, DiscoverCalendarDayError, GetCalendarByShareLink, GetCalendarError,
+    CalendarRepository, DiscoverCalendarDay, DiscoverCalendarDayError, GetCalendarByShareLink,
+    GetCalendarError,
 };
+use crate::application::clock::Clock;
 use crate::application::health::{CheckHealth, HealthCheckError};
 use crate::domain::HealthStatus;
 use crate::domain::calendar::{CalendarDayView, CalendarView, Track};
@@ -31,11 +33,28 @@ use crate::infrastructure::http::creator_tracks::{
 use crate::infrastructure::http::error::ApiErrorResponse;
 
 #[derive(Clone)]
+pub struct CalendarServices {
+    pub get_calendar: Arc<GetCalendarByShareLink>,
+    pub discover_calendar_day: Arc<DiscoverCalendarDay>,
+}
+
+impl CalendarServices {
+    pub fn new(repository: Arc<dyn CalendarRepository>, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            get_calendar: Arc::new(GetCalendarByShareLink::new(
+                Arc::clone(&repository),
+                Arc::clone(&clock),
+            )),
+            discover_calendar_day: Arc::new(DiscoverCalendarDay::new(repository, clock)),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct AppState {
     check_health: Arc<CheckHealth>,
     creator_auth: Arc<CreatorAuth>,
-    get_calendar: Arc<GetCalendarByShareLink>,
-    discover_calendar_day: Arc<DiscoverCalendarDay>,
+    calendars: CalendarServices,
     creator_tracks: Arc<CreatorTrackServices>,
 }
 
@@ -123,8 +142,7 @@ impl From<CalendarView> for CalendarResponseDto {
 
 pub fn build_router(
     check_health: Arc<CheckHealth>,
-    get_calendar: Arc<GetCalendarByShareLink>,
-    discover_calendar_day: Arc<DiscoverCalendarDay>,
+    calendars: CalendarServices,
     static_dir: PathBuf,
     creator_auth_config: CreatorAuthConfig,
     creator_tracks: CreatorTrackServices,
@@ -132,8 +150,7 @@ pub fn build_router(
     let state = AppState {
         check_health,
         creator_auth: Arc::new(CreatorAuth::new(creator_auth_config)),
-        get_calendar,
-        discover_calendar_day,
+        calendars,
         creator_tracks: Arc::new(creator_tracks),
     };
     let index_html = static_dir.join("index.html");
@@ -204,7 +221,7 @@ async fn get_calendar_handler(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Response {
-    match state.get_calendar.execute(&token).await {
+    match state.calendars.get_calendar.execute(&token).await {
         Ok(calendar_view) => (
             StatusCode::OK,
             Json(CalendarResponseDto::from(calendar_view)),
@@ -224,7 +241,12 @@ async fn discover_calendar_day_handler(
     State(state): State<AppState>,
     Path((token, date)): Path<(String, String)>,
 ) -> Response {
-    match state.discover_calendar_day.execute(&token, &date).await {
+    match state
+        .calendars
+        .discover_calendar_day
+        .execute(&token, &date)
+        .await
+    {
         Ok(discovered) => (
             StatusCode::OK,
             Json(CalendarDayDto::Discovered {
