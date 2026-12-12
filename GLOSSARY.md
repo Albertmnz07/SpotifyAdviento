@@ -23,6 +23,7 @@ _Avoid_: Admin, Author, Owner, User
 **Share Link**:
 A unique, unguessable URL that grants access to a published **Calendar** to anyone who holds it.
 _Avoid_: Invite, Token, Access URL
+_Boundary note_: Use **Share Link** / `shareLink` in prose, Rust `domain`/`application` types, and frontend state; JSON contracts, database columns, and HTTP route specs retain `share_token` (and `/c/{token}` per Spec `#12`).
 
 **Visitor**:
 Anyone who opens a published **Calendar** through its **Share Link** to discover and listen to its **Calendar Days**. Once a **Calendar Day** is discovered by any **Visitor**, it remains discovered for all subsequent **Visitors**.

@@ -87,6 +87,10 @@ run = [
     "oxlint --deny-warnings --no-error-on-unmatched-pattern apps/frontend apps/contracts",
 ]
 
+[tasks."compose:check"]
+description = "Validate compose.yaml syntax without requiring a running Docker daemon"
+run = "docker compose config --quiet"
+
 [tasks.dev]
 description = "Ensure dev PostgreSQL is healthy and run backend + frontend in dev mode"
 depends = ["db:up"]
@@ -101,5 +105,5 @@ description = "Format all code (Rust + Oxc)"
 depends = ["backend:fmt", "oxc:fmt"]
 
 [tasks.check]
-description = "Run all checks (Rust + Oxc + Frontend/Contracts)"
-depends = ["backend:check", "oxc:check", "frontend:check"]
+description = "Run all checks (Rust + Oxc + Frontend/Contracts + Build + Compose)"
+depends = ["backend:check", "oxc:check", "frontend:check", "frontend:build", "compose:check"]

@@ -11,3 +11,7 @@ Default canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+### Local workflow
+
+Before launching subagents for large specs (scratch caching for offline reviewers) or DB-backed tickets (`#14`–`#19`, `docker info` preflight), see `docs/agents/local-workflow.md`.
