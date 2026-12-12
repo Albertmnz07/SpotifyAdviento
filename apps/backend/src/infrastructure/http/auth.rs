@@ -25,6 +25,7 @@ pub const CREATOR_SESSION_COOKIE_PATH: &str = "/api/creator";
 pub const CREATOR_SESSION_TTL_SECS: u64 = 604_800; // 7 days
 pub const DEFAULT_MAX_FAILED_ATTEMPTS: usize = 5;
 pub const DEFAULT_RATE_LIMIT_WINDOW_SECS: u64 = 60;
+pub const DEFAULT_MAX_TRACKED_CLIENTS: usize = 10_000;
 
 pub type NowUnixFn = Arc<dyn Fn() -> u64 + Send + Sync>;
 
@@ -35,6 +36,7 @@ pub struct CreatorAuthConfig {
     pub session_ttl: Duration,
     pub max_failed_attempts: usize,
     pub rate_limit_window: Duration,
+    pub max_tracked_clients: usize,
     pub now_unix: NowUnixFn,
 }
 
@@ -46,12 +48,18 @@ impl CreatorAuthConfig {
             session_ttl: Duration::from_secs(CREATOR_SESSION_TTL_SECS),
             max_failed_attempts: DEFAULT_MAX_FAILED_ATTEMPTS,
             rate_limit_window: Duration::from_secs(DEFAULT_RATE_LIMIT_WINDOW_SECS),
+            max_tracked_clients: DEFAULT_MAX_TRACKED_CLIENTS,
             now_unix: Arc::new(system_now_unix),
         }
     }
 
     pub fn with_now_unix(mut self, now_unix: NowUnixFn) -> Self {
         self.now_unix = now_unix;
+        self
+    }
+
+    pub fn with_max_tracked_clients(mut self, max_tracked_clients: usize) -> Self {
+        self.max_tracked_clients = max_tracked_clients;
         self
     }
 }
@@ -63,32 +71,40 @@ fn system_now_unix() -> u64 {
         .as_secs()
 }
 
-pub struct CreatorAuth {
-    config: CreatorAuthConfig,
+pub struct LoginRateLimiter {
+    max_failed_attempts: usize,
+    window: Duration,
+    max_entries: usize,
+    now_unix: NowUnixFn,
     failed_attempts: Mutex<HashMap<String, Vec<u64>>>,
 }
 
-impl CreatorAuth {
-    pub fn new(config: CreatorAuthConfig) -> Self {
+impl LoginRateLimiter {
+    pub fn new(
+        max_failed_attempts: usize,
+        window: Duration,
+        max_entries: usize,
+        now_unix: NowUnixFn,
+    ) -> Self {
         Self {
-            config,
+            max_failed_attempts,
+            window,
+            max_entries,
+            now_unix,
             failed_attempts: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn check_rate_limit(&self, client_key: &str) -> Option<u64> {
-        let now = (self.config.now_unix)();
-        let window_secs = self.config.rate_limit_window.as_secs();
+    pub fn check(&self, client_key: &str) -> Option<u64> {
+        let now = (self.now_unix)();
+        let window_secs = self.window.as_secs();
         let cutoff = now.saturating_sub(window_secs);
 
-        let mut map = self
-            .failed_attempts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let attempts = map.get_mut(client_key)?;
-        attempts.retain(|&ts| ts > cutoff);
+        let mut map = self.lock_map();
+        Self::prune_expired(&mut map, cutoff);
 
-        if attempts.len() >= self.config.max_failed_attempts {
+        let attempts = map.get(client_key)?;
+        if attempts.len() >= self.max_failed_attempts {
             let oldest = attempts.first().copied().unwrap_or(now);
             let retry_after = oldest
                 .saturating_add(window_secs)
@@ -96,33 +112,87 @@ impl CreatorAuth {
                 .max(1);
             Some(retry_after)
         } else {
-            if attempts.is_empty() {
-                map.remove(client_key);
-            }
             None
         }
     }
 
-    pub fn record_failed_attempt(&self, client_key: &str) {
-        let now = (self.config.now_unix)();
-        let window_secs = self.config.rate_limit_window.as_secs();
-        let cutoff = now.saturating_sub(window_secs);
+    pub fn record_failure(&self, client_key: &str) {
+        if self.max_entries == 0 {
+            return;
+        }
 
-        let mut map = self
-            .failed_attempts
+        let now = (self.now_unix)();
+        let cutoff = now.saturating_sub(self.window.as_secs());
+
+        let mut map = self.lock_map();
+        Self::prune_expired(&mut map, cutoff);
+
+        if !map.contains_key(client_key)
+            && map.len() >= self.max_entries
+            && let Some(evict_key) = map
+                .iter()
+                .min_by_key(|(_, attempts)| attempts.last().copied().unwrap_or(0))
+                .map(|(key, _)| key.clone())
+        {
+            map.remove(&evict_key);
+        }
+
+        map.entry(client_key.to_string()).or_default().push(now);
+    }
+
+    pub fn clear(&self, client_key: &str) {
+        let mut map = self.lock_map();
+        map.remove(client_key);
+    }
+
+    #[cfg(test)]
+    fn tracked_client_count(&self) -> usize {
+        self.lock_map().len()
+    }
+
+    fn lock_map(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<u64>>> {
+        self.failed_attempts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let attempts = map.entry(client_key.to_string()).or_default();
-        attempts.retain(|&ts| ts > cutoff);
-        attempts.push(now);
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn prune_expired(map: &mut HashMap<String, Vec<u64>>, cutoff: u64) {
+        map.retain(|_, attempts| {
+            attempts.retain(|&ts| ts > cutoff);
+            !attempts.is_empty()
+        });
+    }
+}
+
+pub struct CreatorAuth {
+    config: CreatorAuthConfig,
+    rate_limiter: LoginRateLimiter,
+}
+
+impl CreatorAuth {
+    pub fn new(config: CreatorAuthConfig) -> Self {
+        let rate_limiter = LoginRateLimiter::new(
+            config.max_failed_attempts,
+            config.rate_limit_window,
+            config.max_tracked_clients,
+            Arc::clone(&config.now_unix),
+        );
+        Self {
+            config,
+            rate_limiter,
+        }
+    }
+
+    pub fn check_rate_limit(&self, client_key: &str) -> Option<u64> {
+        self.rate_limiter.check(client_key)
+    }
+
+    pub fn record_failed_attempt(&self, client_key: &str) {
+        self.rate_limiter.record_failure(client_key);
     }
 
     pub fn clear_failed_attempts(&self, client_key: &str) {
-        let mut map = self
-            .failed_attempts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        map.remove(client_key);
+        self.rate_limiter.clear(client_key);
     }
 
     pub fn is_authenticated(&self, headers: &HeaderMap) -> bool {
@@ -140,36 +210,38 @@ impl CreatorAuth {
 
     pub fn issue_session_cookie(&self) -> Result<HeaderValue, String> {
         let now = (self.config.now_unix)();
-        let exp = now.saturating_add(self.config.session_ttl.as_secs());
-        let mut mac = HmacSha256::new_from_slice(self.config.creator_secret.as_bytes())
-            .map_err(|err| format!("failed to initialize HMAC: {err}"))?;
-        mac.update(format!("v1:{exp}").as_bytes());
+        let max_age = self.config.session_ttl.as_secs();
+        let exp = now.saturating_add(max_age);
+        let mac = self.init_session_mac(exp)?;
         let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
         let token = format!("{exp}.{sig_b64}");
 
-        let max_age = self.config.session_ttl.as_secs();
-        let secure_attr = if self.config.cookie_secure {
-            "; Secure"
-        } else {
-            ""
-        };
-        let raw_cookie = format!(
-            "{CREATOR_SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path={CREATOR_SESSION_COOKIE_PATH}; Max-Age={max_age}{secure_attr}"
-        );
+        let raw_cookie = self.format_session_cookie(&token, max_age);
         HeaderValue::from_str(&raw_cookie)
             .map_err(|err| format!("invalid Set-Cookie header value: {err}"))
     }
 
     pub fn clear_session_cookie(&self) -> HeaderValue {
+        let raw_cookie = self.format_session_cookie("", 0);
+        HeaderValue::from_str(&raw_cookie).expect("static clear cookie header is always valid")
+    }
+
+    fn init_session_mac(&self, exp: u64) -> Result<HmacSha256, String> {
+        let mut mac = HmacSha256::new_from_slice(self.config.creator_secret.as_bytes())
+            .map_err(|err| format!("failed to initialize HMAC: {err}"))?;
+        mac.update(format!("v1:{exp}").as_bytes());
+        Ok(mac)
+    }
+
+    fn format_session_cookie(&self, value: &str, max_age: u64) -> String {
         let secure_attr = if self.config.cookie_secure {
             "; Secure"
         } else {
             ""
         };
-        let raw_cookie = format!(
-            "{CREATOR_SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path={CREATOR_SESSION_COOKIE_PATH}; Max-Age=0{secure_attr}"
-        );
-        HeaderValue::from_str(&raw_cookie).expect("static clear cookie header is always valid")
+        format!(
+            "{CREATOR_SESSION_COOKIE_NAME}={value}; HttpOnly; SameSite=Lax; Path={CREATOR_SESSION_COOKIE_PATH}; Max-Age={max_age}{secure_attr}"
+        )
     }
 
     fn verify_session_token(&self, token: &str) -> bool {
@@ -187,10 +259,9 @@ impl CreatorAuth {
             return false;
         };
 
-        let Ok(mut mac) = HmacSha256::new_from_slice(self.config.creator_secret.as_bytes()) else {
+        let Ok(mac) = self.init_session_mac(exp) else {
             return false;
         };
-        mac.update(format!("v1:{exp}").as_bytes());
         if mac.verify_slice(&sig_bytes).is_err() {
             return false;
         }
@@ -225,11 +296,10 @@ pub async fn get_creator_session(
 
 pub async fn post_creator_session(
     State(auth): State<Arc<CreatorAuth>>,
-    headers: HeaderMap,
     extensions: Extensions,
     payload: Result<Json<CreatorSessionLoginRequestDto>, JsonRejection>,
 ) -> Response {
-    let client_key = extract_client_key(&headers, &extensions);
+    let client_key = extract_client_key(&extensions);
     if let Some(retry_after) = auth.check_rate_limit(&client_key) {
         let mut response =
             ApiErrorResponse::rate_limited("Too many failed login attempts. Try again later.")
@@ -304,22 +374,12 @@ pub async fn require_creator_session(
     next.run(request).await
 }
 
-fn extract_client_key(headers: &HeaderMap, extensions: &Extensions) -> String {
-    if let Some(forwarded) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return forwarded.to_string();
-    }
-
+fn extract_client_key(extensions: &Extensions) -> String {
     if let Some(ConnectInfo(addr)) = extensions.get::<ConnectInfo<SocketAddr>>() {
         return addr.ip().to_string();
     }
 
-    "default".to_string()
+    "unknown".to_string()
 }
 
 fn extract_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -337,4 +397,67 @@ fn extract_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn rate_limiter_prunes_expired_client_buckets_on_check_and_record() {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let clock = Arc::clone(&now);
+        let limiter = LoginRateLimiter::new(
+            3,
+            Duration::from_secs(60),
+            100,
+            Arc::new(move || clock.load(Ordering::Relaxed)),
+        );
+
+        limiter.record_failure("198.51.100.1");
+        limiter.record_failure("198.51.100.2");
+        assert_eq!(limiter.tracked_client_count(), 2);
+
+        // Advance past the 60s sliding window
+        now.store(1_061, Ordering::Relaxed);
+        assert_eq!(limiter.check("198.51.100.3"), None);
+        assert_eq!(
+            limiter.tracked_client_count(),
+            0,
+            "expired buckets must be removed on sweep"
+        );
+    }
+
+    #[test]
+    fn rate_limiter_bounds_tracked_clients_by_evicting_oldest_bucket() {
+        let now = Arc::new(AtomicU64::new(2_000));
+        let clock = Arc::clone(&now);
+        let limiter = LoginRateLimiter::new(
+            2,
+            Duration::from_secs(60),
+            2,
+            Arc::new(move || clock.load(Ordering::Relaxed)),
+        );
+
+        limiter.record_failure("198.51.100.1");
+        now.store(2_010, Ordering::Relaxed);
+        limiter.record_failure("198.51.100.2");
+        assert_eq!(limiter.tracked_client_count(), 2);
+
+        // Recording a 3rd distinct client evicts the oldest bucket (198.51.100.1)
+        now.store(2_020, Ordering::Relaxed);
+        limiter.record_failure("198.51.100.3");
+        assert_eq!(limiter.tracked_client_count(), 2);
+
+        // 198.51.100.2 still has its prior attempt, so 1 more reaches limit (2)
+        limiter.record_failure("198.51.100.2");
+        assert!(limiter.check("198.51.100.2").is_some());
+
+        // 198.51.100.1 was evicted, so recording 1 failure does not immediately block it
+        limiter.record_failure("198.51.100.1");
+        assert!(limiter.check("198.51.100.1").is_none());
+        assert_eq!(limiter.tracked_client_count(), 2);
+    }
 }

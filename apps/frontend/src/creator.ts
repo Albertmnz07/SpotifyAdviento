@@ -3,19 +3,7 @@ import type {
   CreatorSessionLoginRequest,
   CreatorSessionResponse,
 } from "./contracts/api.js";
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  textContent?: string,
-): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  element.className = className;
-  if (textContent !== undefined) {
-    element.textContent = textContent;
-  }
-  return element;
-}
+import { createElement } from "./dom.js";
 
 async function fetchSessionStatus(): Promise<boolean> {
   const response = await fetch("/api/creator/session", {
@@ -32,9 +20,7 @@ async function fetchSessionStatus(): Promise<boolean> {
   return data.authenticated;
 }
 
-type LoginResult =
-  | { ok: true }
-  | { ok: false; kind: "unauthorized" | "rate_limited" | "invalid" | "error"; message: string };
+type LoginResult = { ok: true } | { ok: false; message: string };
 
 async function submitLogin(secret: string): Promise<LoginResult> {
   const payload: CreatorSessionLoginRequest = { secret };
@@ -63,7 +49,6 @@ async function submitLogin(secret: string): Promise<LoginResult> {
     if (response.status === 401 || apiError?.code === "UNAUTHORIZED") {
       return {
         ok: false,
-        kind: "unauthorized",
         message: "Invalid access secret. Please check the secret and try again.",
       };
     }
@@ -73,7 +58,6 @@ async function submitLogin(secret: string): Promise<LoginResult> {
       const retrySuffix = retryAfter ? ` Try again in ${retryAfter}s.` : " Please wait a moment.";
       return {
         ok: false,
-        kind: "rate_limited",
         message: `Too many failed attempts.${retrySuffix}`,
       };
     }
@@ -81,20 +65,17 @@ async function submitLogin(secret: string): Promise<LoginResult> {
     if (response.status === 400 || apiError?.code === "INVALID_REQUEST") {
       return {
         ok: false,
-        kind: "invalid",
         message: "Please enter a non-empty access secret.",
       };
     }
 
     return {
       ok: false,
-      kind: "error",
       message: apiError?.message ?? "Unable to sign in right now. Please try again.",
     };
   } catch {
     return {
       ok: false,
-      kind: "error",
       message: "Could not reach the server. Please check your connection and try again.",
     };
   }
@@ -113,35 +94,35 @@ async function submitLogout(): Promise<boolean> {
 }
 
 function renderLoading(container: HTMLElement): void {
-  const card = el("section", "shell-card");
+  const card = createElement("section", "shell-card");
   card.append(
-    el("p", "shell-kicker", "Creator Workspace"),
-    el("h1", "shell-title", "Checking Creator session..."),
-    el("p", "shell-description", "Verifying your current session status."),
+    createElement("p", "shell-kicker", "Creator Workspace"),
+    createElement("h1", "shell-title", "Checking Creator session..."),
+    createElement("p", "shell-description", "Verifying your current session status."),
   );
   container.replaceChildren(card);
 }
 
 function renderLoginPrompt(container: HTMLElement, initialNotice?: string): void {
-  const card = el("section", "shell-card");
+  const card = createElement("section", "shell-card");
   card.append(
-    el("p", "shell-kicker", "Creator Workspace"),
-    el("h1", "shell-title", "Sign in as Creator"),
-    el(
+    createElement("p", "shell-kicker", "Creator Workspace"),
+    createElement("h1", "shell-title", "Sign in as Creator"),
+    createElement(
       "p",
       "shell-description",
       "Enter the configured access secret to curate a Calendar and publish a Share Link.",
     ),
   );
 
-  const form = el("form", "auth-form");
+  const form = createElement("form", "auth-form");
   form.noValidate = true;
 
-  const field = el("div", "auth-field");
-  const label = el("label", "auth-label", "Access secret");
+  const field = createElement("div", "auth-field");
+  const label = createElement("label", "auth-label", "Access secret");
   label.htmlFor = "creator-secret";
 
-  const input = el("input", "auth-input");
+  const input = createElement("input", "auth-input");
   input.id = "creator-secret";
   input.name = "secret";
   input.type = "password";
@@ -151,7 +132,7 @@ function renderLoginPrompt(container: HTMLElement, initialNotice?: string): void
 
   field.append(label, input);
 
-  const feedback = el("p", "auth-error");
+  const feedback = createElement("p", "auth-error");
   feedback.setAttribute("role", "alert");
   feedback.setAttribute("aria-live", "polite");
   if (initialNotice) {
@@ -161,7 +142,7 @@ function renderLoginPrompt(container: HTMLElement, initialNotice?: string): void
     feedback.hidden = true;
   }
 
-  const submitButton = el("button", "btn-primary", "Unlock Workspace");
+  const submitButton = createElement("button", "btn-primary", "Unlock Workspace");
   submitButton.type = "submit";
 
   form.append(field, feedback, submitButton);
@@ -202,32 +183,32 @@ function renderLoginPrompt(container: HTMLElement, initialNotice?: string): void
 }
 
 function renderAuthenticatedWorkspace(container: HTMLElement): void {
-  const card = el("section", "shell-card");
+  const card = createElement("section", "shell-card");
 
-  const headerRow = el("div", "workspace-header");
-  const headingGroup = el("div", "workspace-heading");
+  const headerRow = createElement("div", "workspace-header");
+  const headingGroup = createElement("div", "workspace-heading");
   headingGroup.append(
-    el("p", "shell-kicker", "Creator Workspace"),
-    el("h1", "shell-title", "Create a Musical Advent Calendar"),
+    createElement("p", "shell-kicker", "Creator Workspace"),
+    createElement("h1", "shell-title", "Create a Musical Advent Calendar"),
   );
 
-  const logoutButton = el("button", "btn-secondary", "Log out");
+  const logoutButton = createElement("button", "btn-secondary", "Log out");
   logoutButton.type = "button";
   headerRow.append(headingGroup, logoutButton);
 
-  const description = el(
+  const description = createElement(
     "p",
     "shell-description",
     "You are signed in as Creator. Curate a contiguous 1–31 day Calendar and publish a Share Link.",
   );
 
-  const statusNote = el(
+  const statusNote = createElement(
     "p",
     "shell-meta",
     "Session active (7-day HTTP-only cookie). Reloading this page keeps you signed in.",
   );
 
-  const errorBanner = el("p", "auth-error");
+  const errorBanner = createElement("p", "auth-error");
   errorBanner.setAttribute("role", "alert");
   errorBanner.hidden = true;
 

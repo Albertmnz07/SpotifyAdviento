@@ -1,8 +1,10 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -250,6 +252,24 @@ fn post_session_request(raw_body: &str) -> Request<Body> {
         .unwrap()
 }
 
+fn post_session_request_from_peer(raw_body: &str, peer: SocketAddr) -> Request<Body> {
+    let mut req = post_session_request(raw_body);
+    req.extensions_mut().insert(ConnectInfo(peer));
+    req
+}
+
+fn extract_session_cookie_pair(headers: &axum::http::HeaderMap) -> String {
+    headers
+        .get(header::SET_COOKIE)
+        .expect("expected Set-Cookie header")
+        .to_str()
+        .expect("Set-Cookie header must be valid UTF-8")
+        .split(';')
+        .next()
+        .expect("Set-Cookie header must contain cookie pair")
+        .to_string()
+}
+
 #[tokio::test]
 async fn get_creator_session_without_cookie_returns_200_unauthenticated() {
     let (status, payload) = get_json(true, "/api/creator/session").await;
@@ -324,7 +344,7 @@ async fn post_creator_session_valid_secret_sets_cookie_and_authenticates_subsequ
         assert!(set_cookie.contains("; Max-Age=604800"));
         assert_eq!(set_cookie.contains("; Secure"), cookie_secure);
 
-        let cookie_pair = set_cookie.split(';').next().unwrap();
+        let cookie_pair = extract_session_cookie_pair(&headers);
         let (check_status, _, check_payload) = send_json_request(
             app,
             Request::builder()
@@ -354,15 +374,7 @@ async fn rotating_creator_secret_invalidates_existing_session_cookies() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let cookie_pair = headers
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
+    let cookie_pair = extract_session_cookie_pair(&headers);
 
     let app_rotated = build_test_router_with_auth(
         true,
@@ -400,15 +412,7 @@ async fn tampered_or_expired_session_cookie_is_rejected_as_unauthenticated() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let cookie_pair = headers
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
+    let cookie_pair = extract_session_cookie_pair(&headers);
 
     // Tampered cookie (alter last character)
     let mut tampered = cookie_pair.clone();
@@ -448,15 +452,11 @@ async fn tampered_or_expired_session_cookie_is_rejected_as_unauthenticated() {
 #[tokio::test]
 async fn post_creator_session_rate_limits_repeated_failed_attempts_with_429() {
     let app = build_test_router(true, default_static_dir());
+    let first_peer: SocketAddr = "203.0.113.10:40001".parse().unwrap();
+    let second_peer: SocketAddr = "203.0.113.20:40002".parse().unwrap();
 
     for attempt in 0..5 {
-        let req = Request::builder()
-            .method("POST")
-            .uri("/api/creator/session")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header("x-forwarded-for", "203.0.113.10")
-            .body(Body::from(r#"{"secret":"wrong-guess"}"#))
-            .unwrap();
+        let req = post_session_request_from_peer(r#"{"secret":"wrong-guess"}"#, first_peer);
         let (status, _, payload) = send_json_request(app.clone(), req).await;
         assert_eq!(
             status,
@@ -467,16 +467,11 @@ async fn post_creator_session_rate_limits_repeated_failed_attempts_with_429() {
         assert_eq!(payload["code"], "UNAUTHORIZED");
     }
 
-    // 6th attempt from same client is rate-limited even with the right secret
-    let blocked_req = Request::builder()
-        .method("POST")
-        .uri("/api/creator/session")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-forwarded-for", "203.0.113.10")
-        .body(Body::from(format!(
-            r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#
-        )))
-        .unwrap();
+    // 6th attempt from same peer IP is rate-limited even with the right secret
+    let blocked_req = post_session_request_from_peer(
+        &format!(r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#),
+        first_peer,
+    );
     let (blocked_status, blocked_headers, blocked_payload) =
         send_json_request(app.clone(), blocked_req).await;
     assert_eq!(blocked_status, StatusCode::TOO_MANY_REQUESTS);
@@ -485,20 +480,51 @@ async fn post_creator_session_rate_limits_repeated_failed_attempts_with_429() {
     validate_against_definition("ApiError", &blocked_payload);
     assert_eq!(blocked_payload["code"], "RATE_LIMITED");
 
-    // Another client is not affected by the first client's rate limit
-    let other_client_req = Request::builder()
-        .method("POST")
-        .uri("/api/creator/session")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-forwarded-for", "203.0.113.20")
-        .body(Body::from(format!(
-            r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#
-        )))
-        .unwrap();
+    // Another peer IP is not affected by the first client's rate limit
+    let other_client_req = post_session_request_from_peer(
+        &format!(r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#),
+        second_peer,
+    );
     let (other_status, _, other_payload) = send_json_request(app, other_client_req).await;
     assert_eq!(other_status, StatusCode::OK);
     validate_against_definition("CreatorSessionResponse", &other_payload);
     assert_eq!(other_payload["authenticated"], true);
+}
+
+#[tokio::test]
+async fn post_creator_session_ignores_spoofed_x_forwarded_for_for_rate_limiting() {
+    let app = build_test_router(true, default_static_dir());
+    let peer: SocketAddr = "198.51.100.55:50000".parse().unwrap();
+
+    for attempt in 0..5 {
+        let mut req = post_session_request_from_peer(r#"{"secret":"wrong-guess"}"#, peer);
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            format!("192.0.2.{}", attempt + 1).parse().unwrap(),
+        );
+        let (status, _, payload) = send_json_request(app.clone(), req).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "attempt {attempt} should return 401"
+        );
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "UNAUTHORIZED");
+    }
+
+    // 6th attempt from the same peer with yet another spoofed X-Forwarded-For must still be 429
+    let mut blocked_req =
+        post_session_request_from_peer(&format!(r#"{{"secret":"{TEST_CREATOR_SECRET}"}}"#), peer);
+    blocked_req
+        .headers_mut()
+        .insert("x-forwarded-for", "192.0.2.99".parse().unwrap());
+    let (blocked_status, blocked_headers, blocked_payload) =
+        send_json_request(app, blocked_req).await;
+    assert_eq!(blocked_status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked_headers.get(header::SET_COOKIE).is_none());
+    assert!(blocked_headers.get(header::RETRY_AFTER).is_some());
+    validate_against_definition("ApiError", &blocked_payload);
+    assert_eq!(blocked_payload["code"], "RATE_LIMITED");
 }
 
 #[tokio::test]
@@ -567,15 +593,7 @@ async fn protected_creator_routes_require_valid_session_cookie() {
     )
     .await;
     assert_eq!(login_status, StatusCode::OK);
-    let cookie_pair = login_headers
-        .get(header::SET_COOKIE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
+    let cookie_pair = extract_session_cookie_pair(&login_headers);
 
     // Authenticated request passes the auth middleware (reaches 404 until #15 adds the route)
     let auth_req = Request::builder()

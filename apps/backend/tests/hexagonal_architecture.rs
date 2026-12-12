@@ -22,11 +22,11 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn find_violations(source: &str) -> Vec<(usize, &'static str)> {
+fn find_violations<'a>(source: &str, patterns: &[&'a str]) -> Vec<(usize, &'a str)> {
     let mut violations = Vec::new();
     for (idx, raw_line) in source.lines().enumerate() {
         let code_part = raw_line.split("//").next().unwrap_or("");
-        for &pattern in FORBIDDEN_PATTERNS {
+        for &pattern in patterns {
             if code_part.contains(pattern) {
                 violations.push((idx + 1, pattern));
             }
@@ -49,7 +49,7 @@ fn domain_layer_has_no_infrastructure_or_framework_imports() {
     let mut violations = Vec::new();
     for file in rs_files {
         let content = fs::read_to_string(&file).expect("failed to read domain source file");
-        for (line_num, pattern) in find_violations(&content) {
+        for (line_num, pattern) in find_violations(&content, FORBIDDEN_PATTERNS) {
             violations.push(format!(
                 "{}:{}: forbidden dependency `{}`",
                 file.display(),
@@ -91,17 +91,12 @@ fn domain_and_application_layers_have_no_creator_secret_or_http_auth_references(
         let mut violations = Vec::new();
         for file in rs_files {
             let content = fs::read_to_string(&file).expect("failed to read source file");
-            for (idx, raw_line) in content.lines().enumerate() {
-                let code_part = raw_line.split("//").next().unwrap_or("");
-                for &term in FORBIDDEN_AUTH_TERMS {
-                    if code_part.contains(term) {
-                        violations.push(format!(
-                            "{}:{}: forbidden reference `{term}`",
-                            file.display(),
-                            idx + 1
-                        ));
-                    }
-                }
+            for (line_num, term) in find_violations(&content, FORBIDDEN_AUTH_TERMS) {
+                violations.push(format!(
+                    "{}:{}: forbidden reference `{term}`",
+                    file.display(),
+                    line_num
+                ));
             }
         }
 

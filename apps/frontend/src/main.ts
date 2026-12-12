@@ -1,5 +1,6 @@
 import type { ApiError, HealthResponse } from "./contracts/api.js";
 import { mountCreatorView } from "./creator.js";
+import { createElement } from "./dom.js";
 
 type AppRoute = { kind: "creator" } | { kind: "visitor"; shareLink: string } | { kind: "home" };
 
@@ -15,17 +16,6 @@ function parseRoute(pathname: string): AppRoute {
   }
 
   return { kind: "home" };
-}
-
-function createElement<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  textContent: string,
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  el.className = className;
-  el.textContent = textContent;
-  return el;
 }
 
 async function fetchHealthStatus(): Promise<string> {
@@ -52,8 +42,7 @@ function renderShell(container: HTMLElement, route: AppRoute): void {
     return;
   }
 
-  const card = document.createElement("section");
-  card.className = "shell-card";
+  const card = createElement("section", "shell-card");
 
   if (route.kind === "visitor") {
     document.title = "Calendar — Musical Advent Calendar";
