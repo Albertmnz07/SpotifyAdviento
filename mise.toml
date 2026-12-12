@@ -1,11 +1,52 @@
 [tools]
 rust = "stable"
+node = "lts"
 oxlint = "latest"
 "aqua:oxc-project/oxc/oxfmt" = "latest"
 
 [env]
 _.file = ".env"
 RUST_LOG = "debug"
+
+[tasks."db:up"]
+description = "Start local PostgreSQL container and wait until healthy"
+run = "docker compose up -d --wait"
+
+[tasks."db:down"]
+description = "Stop local PostgreSQL container"
+run = "docker compose down"
+
+[tasks."db:reset"]
+description = "Reset local PostgreSQL volume and recreate databases"
+run = [
+    "docker compose down -v",
+    "docker compose up -d --wait",
+]
+
+[tasks."contracts:generate"]
+description = "Generate TypeScript interfaces from Draft-07 JSON Schema"
+dir = "apps/frontend"
+run = "npm run contracts:generate"
+
+[tasks."contracts:check"]
+description = "Verify generated TypeScript contract types are up to date"
+dir = "apps/frontend"
+run = "npm run contracts:check"
+
+[tasks."frontend:build"]
+description = "Copy static assets and compile frontend TypeScript to ES modules"
+dir = "apps/frontend"
+run = "npm run build"
+
+[tasks."frontend:dev"]
+description = "Watch static assets and compile frontend TypeScript continuously"
+dir = "apps/frontend"
+run = "npm run dev"
+
+[tasks."frontend:check"]
+description = "Verify generated contracts are fresh and run tsc --noEmit"
+dir = "apps/frontend"
+run = "npm run check"
 
 [tasks."backend:dev"]
 description = "Run backend in dev mode"
@@ -27,7 +68,7 @@ description = "Format check, clippy, and cargo check for backend"
 dir = "apps/backend"
 run = [
     "cargo fmt --check",
-    "cargo clippy -- -D warnings",
+    "cargo clippy --all-targets -- -D warnings",
     "cargo check",
 ]
 
@@ -47,8 +88,9 @@ run = [
 ]
 
 [tasks.dev]
-description = "Run active apps in dev mode"
-depends = ["backend:dev"]
+description = "Ensure dev PostgreSQL is healthy and run backend + frontend in dev mode"
+depends = ["db:up"]
+run = "mise run backend:dev ::: frontend:dev"
 
 [tasks.test]
 description = "Run all tests"
@@ -59,5 +101,5 @@ description = "Format all code (Rust + Oxc)"
 depends = ["backend:fmt", "oxc:fmt"]
 
 [tasks.check]
-description = "Run all checks (Rust + Oxc)"
-depends = ["backend:check", "oxc:check"]
+description = "Run all checks (Rust + Oxc + Frontend/Contracts)"
+depends = ["backend:check", "oxc:check", "frontend:check"]

@@ -1,0 +1,62 @@
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[allow(dead_code)]
+pub enum ApiErrorCode {
+    InvalidRequest,
+    Unauthorized,
+    CalendarDayLocked,
+    NotFound,
+    ValidationFailed,
+    TrackUnresolvable,
+    RateLimited,
+    SpotifyUpstreamError,
+    ServiceUnavailable,
+    InternalError,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApiErrorDto {
+    pub code: ApiErrorCode,
+    pub message: String,
+}
+
+#[derive(Debug)]
+pub struct ApiErrorResponse {
+    status: StatusCode,
+    body: ApiErrorDto,
+}
+
+impl ApiErrorResponse {
+    pub fn new(status: StatusCode, code: ApiErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            body: ApiErrorDto {
+                code,
+                message: message.into(),
+            },
+        }
+    }
+
+    pub fn service_unavailable(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ApiErrorCode::ServiceUnavailable,
+            message,
+        )
+    }
+
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, ApiErrorCode::NotFound, message)
+    }
+}
+
+impl IntoResponse for ApiErrorResponse {
+    fn into_response(self) -> Response {
+        (self.status, Json(self.body)).into_response()
+    }
+}

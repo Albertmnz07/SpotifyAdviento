@@ -1,0 +1,1 @@
+CREATE DATABASE spotify_adviento_test;

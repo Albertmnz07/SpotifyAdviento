@@ -1,0 +1,17 @@
+{
+  "name": "spotify-adviento-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "contracts:generate": "node scripts/generate-contracts.mjs",
+    "contracts:check": "node scripts/generate-contracts.mjs --check",
+    "build": "node scripts/copy-static.mjs && tsc",
+    "dev": "node scripts/dev.mjs",
+    "check": "npm run contracts:check && tsc --noEmit"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "^15.0.4",
+    "typescript": "^5.8.2"
+  }
+}
