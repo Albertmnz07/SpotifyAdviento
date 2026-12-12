@@ -286,6 +286,7 @@ async fn get_track_returns_creator_track_404_and_400() {
         let (status, _, payload) =
             get_authed(&app, &cookie, &format!("/api/creator/tracks/{bad}")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        validate("ApiError", &payload);
         assert_eq!(payload["code"], "INVALID_REQUEST");
     }
 }
@@ -313,6 +314,7 @@ async fn upstream_429_maps_to_429_rate_limited_with_retry_after() {
         get_authed(&app, &cookie, &format!("/api/creator/tracks/{ID_A}")).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(headers.get(header::RETRY_AFTER).unwrap(), "3");
+    validate("ApiError", &payload);
     assert_eq!(payload["code"], "RATE_LIMITED");
 }
 
@@ -354,4 +356,26 @@ async fn track_routes_are_rate_limited_per_client() {
     assert!(headers.get(header::RETRY_AFTER).is_some());
     validate("ApiError", &payload);
     assert_eq!(payload["code"], "RATE_LIMITED");
+}
+
+#[tokio::test]
+async fn track_rate_limit_is_keyed_by_creator_session_not_peer_ip() {
+    let catalog = Arc::new(ScriptedCatalog::default());
+    let app = router_with(
+        CreatorTrackServices::new(catalog.clone()).with_rate_limit(1, Duration::from_secs(60)),
+    );
+    let first = login_cookie(&app).await;
+    // Session tokens embed a second-resolution expiry; wait so the second one differs.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let second = login_cookie(&app).await;
+    assert_ne!(first, second);
+
+    let uri = "/api/creator/tracks/search?q=a";
+    assert_eq!(get_authed(&app, &first, uri).await.0, StatusCode::OK);
+    assert_eq!(
+        get_authed(&app, &first, uri).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Same (missing) peer address, different session: independent budget.
+    assert_eq!(get_authed(&app, &second, uri).await.0, StatusCode::OK);
 }

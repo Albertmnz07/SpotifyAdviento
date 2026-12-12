@@ -202,6 +202,11 @@ impl CreatorAuth {
         self.verify_session_token(token)
     }
 
+    /// Stable per-session identifier (the session cookie value) for rate limiting.
+    pub fn session_key(&self, headers: &HeaderMap) -> Option<String> {
+        extract_cookie(headers, CREATOR_SESSION_COOKIE_NAME).map(str::to_owned)
+    }
+
     pub fn verify_secret(&self, candidate: &str) -> bool {
         let expected_digest = Sha256::digest(self.config.creator_secret.as_bytes());
         let candidate_digest = Sha256::digest(candidate.as_bytes());

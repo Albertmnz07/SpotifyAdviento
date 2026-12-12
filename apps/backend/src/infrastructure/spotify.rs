@@ -5,7 +5,7 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::application::creator_tracks::{
-    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort,
+    CatalogFuture, CreatorTrack, MAX_SEARCH_RESULTS, SpotifyCatalogError, SpotifyCatalogPort,
 };
 use crate::domain::calendar::SpotifyTrackId;
 
@@ -13,7 +13,6 @@ pub const SPOTIFY_TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 pub const SPOTIFY_API_BASE_URL: &str = "https://api.spotify.com";
 const TOKEN_RENEW_MARGIN: Duration = Duration::from_secs(60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const SEARCH_LIMIT: &str = "10";
 
 #[derive(Clone)]
 pub struct SpotifyCredentials {
@@ -134,7 +133,11 @@ impl SpotifyCatalogPort for SpotifyWebApiCatalog {
             let response = self
                 .api_get(
                     "/v1/search",
-                    &[("q", query), ("type", "track"), ("limit", SEARCH_LIMIT)],
+                    &[
+                        ("q", query),
+                        ("type", "track"),
+                        ("limit", &MAX_SEARCH_RESULTS.to_string()),
+                    ],
                 )
                 .await?;
             let response = check_status(response)?;

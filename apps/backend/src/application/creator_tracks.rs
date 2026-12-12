@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use crate::domain::calendar::SpotifyTrackId;
 
 pub const MAX_SEARCH_QUERY_CHARS: usize = 200;
+/// Maximum tracks returned by a search (also Spotify's maximum `limit`).
+pub const MAX_SEARCH_RESULTS: usize = 10;
 pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 pub const DEFAULT_CACHE_MAX_ENTRIES: usize = 500;
 
@@ -40,7 +42,7 @@ pub type CatalogFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, SpotifyCatalogError>> + Send + 'a>>;
 
 pub trait SpotifyCatalogPort: Send + Sync {
-    /// Returns up to 10 tracks in Spotify's native relevance order.
+    /// Returns up to [`MAX_SEARCH_RESULTS`] tracks in Spotify's native relevance order.
     fn search_tracks<'a>(&'a self, query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>>;
 
     /// Returns `None` when the track does not exist on Spotify.
@@ -187,7 +189,7 @@ impl SearchCreatorTracks {
         }
 
         let mut found = self.catalog.search_tracks(query).await?;
-        found.truncate(10);
+        found.truncate(MAX_SEARCH_RESULTS);
         for track in &found {
             self.tracks.put(track);
         }

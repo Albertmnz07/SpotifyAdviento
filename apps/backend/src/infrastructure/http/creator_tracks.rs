@@ -1,11 +1,9 @@
-use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{ConnectInfo, Path, Query, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -17,53 +15,10 @@ use crate::application::creator_tracks::{
 };
 use crate::infrastructure::http::AppState;
 use crate::infrastructure::http::error::{ApiErrorCode, ApiErrorResponse};
+use crate::infrastructure::http::rate_limit::RequestRateLimiter;
 
 pub const DEFAULT_TRACK_RATE_LIMIT_MAX_REQUESTS: usize = 60;
 pub const DEFAULT_TRACK_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
-const MAX_TRACKED_CLIENTS: usize = 10_000;
-
-/// Fixed-window request limiter keyed by client.
-pub struct RequestRateLimiter {
-    max_requests: usize,
-    window: Duration,
-    clients: Mutex<HashMap<String, (Instant, usize)>>,
-}
-
-impl RequestRateLimiter {
-    pub fn new(max_requests: usize, window: Duration) -> Self {
-        Self {
-            max_requests,
-            window,
-            clients: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Records a request; returns `Some(retry_after_secs)` when over the limit.
-    pub fn hit(&self, client_key: &str) -> Option<u64> {
-        let now = Instant::now();
-        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
-
-        if clients.len() >= MAX_TRACKED_CLIENTS && !clients.contains_key(client_key) {
-            let window = self.window;
-            clients.retain(|_, (start, _)| now.duration_since(*start) < window);
-            if clients.len() >= MAX_TRACKED_CLIENTS {
-                clients.clear();
-            }
-        }
-
-        let entry = clients.entry(client_key.to_string()).or_insert((now, 0));
-        if now.duration_since(entry.0) >= self.window {
-            *entry = (now, 0);
-        }
-        if entry.1 >= self.max_requests {
-            let remaining = self.window.saturating_sub(now.duration_since(entry.0));
-            return Some(remaining.as_secs().max(1));
-        }
-        entry.1 += 1;
-        None
-    }
-}
-
 pub struct CreatorTrackServices {
     pub search: Arc<SearchCreatorTracks>,
     pub resolve: Arc<ResolveCreatorTrack>,
@@ -132,13 +87,14 @@ pub(crate) async fn rate_limit_creator_tracks(
     request: Request,
     next: Next,
 ) -> Response {
-    let client_key = request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(addr)| addr.ip().to_string())
+    // Routes sit behind `require_creator_session`, so a session cookie is always present.
+    // Keying by session (not peer IP) stays correct behind a reverse proxy.
+    let client_key = state
+        .creator_auth
+        .session_key(request.headers())
         .unwrap_or_else(|| "unknown".to_string());
 
-    if let Some(retry_after) = state.creator_tracks.limiter.hit(&client_key) {
+    if let Some(retry_after) = state.creator_tracks.limiter.try_acquire(&client_key) {
         return rate_limited_response("Too many track requests", Some(retry_after));
     }
     next.run(request).await

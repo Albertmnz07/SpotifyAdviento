@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod creator_tracks;
 pub mod error;
+pub mod rate_limit;
 
 use std::path::PathBuf;
 use std::sync::Arc;

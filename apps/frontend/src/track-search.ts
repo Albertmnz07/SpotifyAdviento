@@ -7,6 +7,10 @@ const SEARCH_DEBOUNCE_MS = 300;
 type LookupFailure = { ok: false; status: number; message: string; retry: boolean };
 type LookupResult<T> = { ok: true; value: T } | LookupFailure;
 
+function mapLookup<T, U>(result: LookupResult<T>, map: (value: T) => U): LookupResult<U> {
+  return result.ok ? { ok: true, value: map(result.value) } : result;
+}
+
 async function readApiError(response: Response): Promise<ApiError | null> {
   try {
     return (await response.json()) as ApiError;
@@ -191,20 +195,10 @@ export function createTrackSearch(onUnauthorized: () => void): TrackSearchHandle
     status.textContent = parsed.kind === "track" ? "Looking up track..." : "Searching...";
 
     try {
-      if (parsed.kind === "track") {
-        const result = await fetchTrack(parsed.id, controller.signal);
-        if (controller.signal.aborted) {
-          return;
-        }
-        if (result.ok) {
-          showTracks([result.value]);
-        } else {
-          showFailure(result);
-        }
-        return;
-      }
-
-      const result = await searchTracks(parsed.query, controller.signal);
+      const result: LookupResult<CreatorTrack[]> =
+        parsed.kind === "track"
+          ? mapLookup(await fetchTrack(parsed.id, controller.signal), (track) => [track])
+          : await searchTracks(parsed.query, controller.signal);
       if (controller.signal.aborted) {
         return;
       }
