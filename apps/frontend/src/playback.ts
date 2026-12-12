@@ -1,3 +1,14 @@
+import type { DiscoveredCalendarDay } from "./contracts/api.js";
+
+export const UNAVAILABLE_TRACK_NOTICE = "This Track is currently unavailable on Spotify.";
+
+export interface DiscoveredDayActivation {
+  readonly playback: PlaybackSlice;
+  readonly shouldPlayEmbed: boolean;
+  readonly hideEmbedMount: boolean;
+  readonly unavailableNotice: string | null;
+}
+
 export interface PlaybackSlice {
   playingDate: string | null;
   isPaused: boolean;
@@ -27,6 +38,26 @@ export function startPlayback(date: string): PlaybackSlice {
     positionMs: 0,
     durationMs: 0,
     wasPlaying: false,
+  };
+}
+
+export function resolveDiscoveredDayActivation(
+  discoveredDay: Pick<DiscoveredCalendarDay, "date" | "track">,
+): DiscoveredDayActivation {
+  if (!discoveredDay.track.is_available) {
+    return {
+      playback: INITIAL_PLAYBACK_SLICE,
+      shouldPlayEmbed: false,
+      hideEmbedMount: true,
+      unavailableNotice: UNAVAILABLE_TRACK_NOTICE,
+    };
+  }
+
+  return {
+    playback: startPlayback(discoveredDay.date),
+    shouldPlayEmbed: true,
+    hideEmbedMount: false,
+    unavailableNotice: null,
   };
 }
 

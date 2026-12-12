@@ -571,6 +571,10 @@ body {
   color: #fbbf24;
 }
 
+.calendar-day.state-unavailable {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
 .open-spotify-link {
   color: #6ee7b7;
   text-decoration: none;

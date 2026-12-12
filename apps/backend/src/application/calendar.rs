@@ -16,6 +16,13 @@ use crate::domain::calendar::{
     StoredCalendarDay, Track, parse_calendar_date, validate_day_assignments,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackMetadataUpdate<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub cover_url: &'a str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalendarRepositoryError {
     Storage(String),
@@ -58,6 +65,19 @@ pub trait CalendarRepository: Send + Sync {
         calendar: &'a StoredCalendar,
         metadata_synced_at: DateTime<Utc>,
     ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + 'a>>;
+
+    fn update_track_metadata(
+        &self,
+        spotify_track_id: &SpotifyTrackId,
+        metadata: TrackMetadataUpdate<'_>,
+        synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>>;
+
+    fn mark_track_unavailable(
+        &self,
+        spotify_track_id: &SpotifyTrackId,
+        synced_at: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>>;
 }
 
 pub trait ShareLinkGenerator: Send + Sync {
@@ -221,6 +241,7 @@ impl PublishCalendar {
                         is_available: true,
                     },
                     discovered_at: None,
+                    metadata_synced_at: synced_at,
                 }
             })
             .collect();
@@ -249,12 +270,21 @@ impl PublishCalendar {
 #[derive(Clone)]
 pub struct GetCalendarByShareLink {
     repository: Arc<dyn CalendarRepository>,
+    catalog: Arc<dyn SpotifyCatalogPort>,
     clock: Arc<dyn Clock>,
 }
 
 impl GetCalendarByShareLink {
-    pub fn new(repository: Arc<dyn CalendarRepository>, clock: Arc<dyn Clock>) -> Self {
-        Self { repository, clock }
+    pub fn new(
+        repository: Arc<dyn CalendarRepository>,
+        catalog: Arc<dyn SpotifyCatalogPort>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            repository,
+            catalog,
+            clock,
+        }
     }
 
     pub async fn execute(&self, raw_share_link: &str) -> Result<CalendarView, GetCalendarError> {
@@ -272,7 +302,68 @@ impl GetCalendarByShareLink {
             return Err(GetCalendarError::NotFound);
         };
 
-        Ok(calendar.to_visitor_view(self.clock.now_utc()))
+        let now_utc = self.clock.now_utc();
+        let stale_track_ids = calendar.stale_discovered_track_ids(now_utc);
+        if !stale_track_ids.is_empty() {
+            let repository = Arc::clone(&self.repository);
+            let catalog = Arc::clone(&self.catalog);
+            let clock = Arc::clone(&self.clock);
+            tokio::spawn(async move {
+                for track_id in stale_track_ids {
+                    revalidate_track(&repository, &catalog, &clock, &track_id).await;
+                }
+            });
+        }
+
+        Ok(calendar.to_visitor_view(now_utc))
+    }
+}
+
+async fn revalidate_track(
+    repository: &Arc<dyn CalendarRepository>,
+    catalog: &Arc<dyn SpotifyCatalogPort>,
+    clock: &Arc<dyn Clock>,
+    track_id: &SpotifyTrackId,
+) {
+    match catalog.get_track(track_id).await {
+        Ok(Some(fresh)) => {
+            let synced_at = clock.now_utc();
+            if let Err(err) = repository
+                .update_track_metadata(
+                    track_id,
+                    TrackMetadataUpdate {
+                        title: &fresh.title,
+                        artist: &fresh.artist,
+                        cover_url: &fresh.cover_url,
+                    },
+                    synced_at,
+                )
+                .await
+            {
+                tracing::warn!(
+                    track_id = %track_id.as_str(),
+                    error = ?err,
+                    "failed to persist refreshed track metadata"
+                );
+            }
+        }
+        Ok(None) => {
+            let synced_at = clock.now_utc();
+            if let Err(err) = repository.mark_track_unavailable(track_id, synced_at).await {
+                tracing::warn!(
+                    track_id = %track_id.as_str(),
+                    error = ?err,
+                    "failed to mark track unavailable"
+                );
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                track_id = %track_id.as_str(),
+                error = ?err,
+                "transient Spotify error during background track revalidation; keeping cached metadata"
+            );
+        }
     }
 }
 

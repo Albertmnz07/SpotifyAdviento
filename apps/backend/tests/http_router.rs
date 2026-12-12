@@ -1,5 +1,6 @@
 mod common;
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -10,16 +11,16 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
+use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository, ScriptedCatalog, poll_until};
 use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
-use spotify_adviento::application::creator_tracks::TrackCache;
+use spotify_adviento::application::creator_tracks::{CreatorTrack, SpotifyCatalogPort, TrackCache};
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::{
     CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
@@ -86,9 +87,10 @@ fn build_test_router_with_auth(
     )
 }
 
-fn build_test_router_with_calendar(
+fn build_test_router_with_calendar_and_catalog(
     healthy: bool,
     calendar_repo: Arc<dyn CalendarRepository>,
+    catalog: Arc<dyn SpotifyCatalogPort>,
     now: DateTime<Utc>,
     static_dir: PathBuf,
 ) -> Router {
@@ -97,7 +99,7 @@ fn build_test_router_with_calendar(
     let calendars = CalendarServices::new(
         calendar_repo,
         clock,
-        Arc::new(EmptyCatalog),
+        Arc::clone(&catalog),
         Arc::new(TrackCache::default()),
         Arc::new(CsprngShareLinkGenerator) as Arc<dyn ShareLinkGenerator>,
     );
@@ -106,7 +108,22 @@ fn build_test_router_with_calendar(
         calendars,
         static_dir,
         CreatorAuthConfig::new(TEST_CREATOR_SECRET, false),
-        CreatorTrackServices::new(Arc::new(EmptyCatalog)),
+        CreatorTrackServices::new(catalog),
+    )
+}
+
+fn build_test_router_with_calendar(
+    healthy: bool,
+    calendar_repo: Arc<dyn CalendarRepository>,
+    now: DateTime<Utc>,
+    static_dir: PathBuf,
+) -> Router {
+    build_test_router_with_calendar_and_catalog(
+        healthy,
+        calendar_repo,
+        Arc::new(EmptyCatalog),
+        now,
+        static_dir,
     )
 }
 
@@ -239,6 +256,7 @@ async fn get_api_calendar_returns_200_matching_calendar_response_schema_without_
                     is_available: true,
                 },
                 discovered_at: Some(discovered_at),
+                metadata_synced_at: discovered_at,
             },
             StoredCalendarDay {
                 date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
@@ -250,6 +268,7 @@ async fn get_api_calendar_returns_200_matching_calendar_response_schema_without_
                     is_available: true,
                 },
                 discovered_at: None,
+                metadata_synced_at: discovered_at,
             },
             StoredCalendarDay {
                 date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
@@ -261,6 +280,7 @@ async fn get_api_calendar_returns_200_matching_calendar_response_schema_without_
                     is_available: true,
                 },
                 discovered_at: None,
+                metadata_synced_at: discovered_at,
             },
         ],
     };
@@ -796,6 +816,7 @@ async fn protected_creator_routes_require_valid_session_cookie() {
 #[tokio::test]
 async fn post_discover_enforces_exact_precedence_and_validates_against_schema() {
     let token = "AbCdEfGhIjKlMnOpQrStUv";
+    let synced_at = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
     let calendar = StoredCalendar {
         id: Uuid::new_v4(),
         share_link: ShareLink::parse(token).unwrap(),
@@ -814,6 +835,7 @@ async fn post_discover_enforces_exact_precedence_and_validates_against_schema() 
                     is_available: true,
                 },
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
             StoredCalendarDay {
                 date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
@@ -825,6 +847,7 @@ async fn post_discover_enforces_exact_precedence_and_validates_against_schema() 
                     is_available: false,
                 },
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
             StoredCalendarDay {
                 date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
@@ -836,6 +859,7 @@ async fn post_discover_enforces_exact_precedence_and_validates_against_schema() 
                     is_available: true,
                 },
                 discovered_at: None,
+                metadata_synced_at: synced_at,
             },
         ],
     };
@@ -958,4 +982,107 @@ async fn post_discover_enforces_exact_precedence_and_validates_against_schema() 
     assert_eq!(get_payload["days"][1]["state"], "discovered");
     assert_eq!(get_payload["days"][1]["track"]["title"], "Day Two Track");
     assert_eq!(get_payload["days"][2]["state"], "locked");
+}
+
+#[tokio::test]
+async fn get_api_calendar_triggers_background_revalidation_and_validates_updated_and_unavailable_tracks()
+ {
+    let token = "HttpRevalShareLink1234";
+    let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+    let discovered_at = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
+    let stale_synced_at = now - Duration::hours(25);
+
+    let refreshed_id = "4cOdK2wGLETKBW3PvgPWqT";
+    let removed_id = "7qiZfU4dY1lWllzX7mPBI3";
+
+    let calendar = StoredCalendar {
+        id: Uuid::new_v4(),
+        share_link: ShareLink::parse(token).unwrap(),
+        title: CalendarTitle::parse_or_default(Some("Revalidation Mix")).unwrap(),
+        timezone: CalendarTimezone::parse("UTC").unwrap(),
+        start_date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        end_date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
+        days: vec![
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse(refreshed_id).unwrap(),
+                    title: "Stale Title".to_string(),
+                    artist: "Stale Artist".to_string(),
+                    cover_url: "https://i.scdn.co/image/stale".to_string(),
+                    is_available: true,
+                },
+                discovered_at: Some(discovered_at),
+                metadata_synced_at: stale_synced_at,
+            },
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse(removed_id).unwrap(),
+                    title: "Soon Removed".to_string(),
+                    artist: "Removed Artist".to_string(),
+                    cover_url: "https://i.scdn.co/image/removed".to_string(),
+                    is_available: true,
+                },
+                discovered_at: Some(discovered_at),
+                metadata_synced_at: stale_synced_at,
+            },
+        ],
+    };
+
+    let repo = Arc::new(InMemoryCalendarRepository::with_calendars(vec![calendar]));
+    let mut responses = HashMap::new();
+    responses.insert(
+        refreshed_id.to_string(),
+        Ok(Some(CreatorTrack {
+            spotify_track_id: SpotifyTrackId::parse(refreshed_id).unwrap(),
+            title: "Fresh Title".to_string(),
+            artist: "Fresh Artist".to_string(),
+            album: "Fresh Album".to_string(),
+            cover_url: "https://i.scdn.co/image/fresh".to_string(),
+        })),
+    );
+    let catalog: Arc<dyn SpotifyCatalogPort> = Arc::new(ScriptedCatalog::new(responses));
+    let app =
+        build_test_router_with_calendar_and_catalog(true, repo, catalog, now, default_static_dir());
+
+    // First GET returns persisted metadata immediately.
+    let (status_1, payload_1) =
+        get_json_from_router(app.clone(), &format!("/api/calendars/{token}")).await;
+    assert_eq!(status_1, StatusCode::OK);
+    validate_against_definition("CalendarResponse", &payload_1);
+    assert_eq!(payload_1["days"][0]["track"]["title"], "Stale Title");
+    assert_eq!(payload_1["days"][1]["track"]["is_available"], true);
+
+    // Wait briefly for the spawned background revalidation task to finish.
+    let payload_2 = poll_until(|| async {
+        let (status, payload) =
+            get_json_from_router(app.clone(), &format!("/api/calendars/{token}")).await;
+        assert_eq!(status, StatusCode::OK);
+        (payload["days"][0]["track"]["title"] == "Fresh Title"
+            && payload["days"][1]["track"]["is_available"] == false)
+            .then_some(payload)
+    })
+    .await;
+
+    validate_against_definition("CalendarResponse", &payload_2);
+    assert_eq!(payload_2["days"][0]["track"]["title"], "Fresh Title");
+    assert_eq!(payload_2["days"][0]["track"]["artist"], "Fresh Artist");
+    assert_eq!(
+        payload_2["days"][0]["track"]["cover_url"],
+        "https://i.scdn.co/image/fresh"
+    );
+    assert_eq!(payload_2["days"][0]["track"]["is_available"], true);
+
+    assert_eq!(payload_2["days"][1]["track"]["title"], "Soon Removed");
+    assert_eq!(payload_2["days"][1]["track"]["artist"], "Removed Artist");
+    assert_eq!(
+        payload_2["days"][1]["track"]["cover_url"],
+        "https://i.scdn.co/image/removed"
+    );
+    assert_eq!(payload_2["days"][1]["track"]["is_available"], false);
+    assert_eq!(
+        payload_2["days"][1]["track"]["spotify_url"],
+        format!("https://open.spotify.com/track/{removed_id}")
+    );
 }

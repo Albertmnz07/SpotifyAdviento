@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use chrono::{NaiveDate, TimeZone, Utc};
 
-use common::{FixedClock, InMemoryCalendarRepository, ScriptedCatalog};
+use common::{FixedClock, InMemoryCalendarRepository, PublishScriptedCatalog};
 use spotify_adviento::application::calendar::{
     CalendarRepository, PublishCalendar, PublishCalendarDayInput, PublishCalendarError,
     PublishCalendarInput, ShareLinkGenerator,
@@ -41,7 +41,7 @@ fn creator_track(id: &str, title: &str, artist: &str) -> CreatorTrack {
 
 fn build_use_case(
     repo: Arc<InMemoryCalendarRepository>,
-    catalog: Arc<ScriptedCatalog>,
+    catalog: Arc<PublishScriptedCatalog>,
     cache: Arc<TrackCache>,
 ) -> PublishCalendar {
     let clock: Arc<dyn Clock> = Arc::new(FixedClock {
@@ -55,7 +55,7 @@ fn build_use_case(
 #[tokio::test]
 async fn publish_applies_default_title_and_timezone_and_persists_sorted_days() {
     let repo = Arc::new(InMemoryCalendarRepository::empty());
-    let catalog = Arc::new(ScriptedCatalog::with_tracks(vec![
+    let catalog = Arc::new(PublishScriptedCatalog::with_tracks(vec![
         creator_track(TRACK_A, "Song A", "Artist A"),
         creator_track(TRACK_B, "Song B", "Artist B"),
     ]));
@@ -117,7 +117,7 @@ async fn publish_applies_default_title_and_timezone_and_persists_sorted_days() {
 async fn publish_trims_custom_title_accepts_31_days_and_allows_duplicate_tracks_using_cache() {
     let repo = Arc::new(InMemoryCalendarRepository::empty());
     let track_a = creator_track(TRACK_A, "Cached Song", "Cached Artist");
-    let catalog = Arc::new(ScriptedCatalog::with_tracks(vec![creator_track(
+    let catalog = Arc::new(PublishScriptedCatalog::with_tracks(vec![creator_track(
         TRACK_B,
         "Fetched Song",
         "Fetched Artist",
@@ -170,7 +170,7 @@ async fn publish_trims_custom_title_accepts_31_days_and_allows_duplicate_tracks_
 #[tokio::test]
 async fn publish_rejects_invalid_title_timezone_and_date_range_boundaries() {
     let repo = Arc::new(InMemoryCalendarRepository::empty());
-    let catalog = Arc::new(ScriptedCatalog::with_tracks(vec![creator_track(
+    let catalog = Arc::new(PublishScriptedCatalog::with_tracks(vec![creator_track(
         TRACK_A, "Song A", "Artist A",
     )]));
     let cache = Arc::new(TrackCache::default());
@@ -319,7 +319,7 @@ async fn publish_rejects_invalid_title_timezone_and_date_range_boundaries() {
 #[tokio::test]
 async fn publish_fails_atomically_on_unresolvable_track_or_upstream_error() {
     let repo = Arc::new(InMemoryCalendarRepository::empty());
-    let catalog = Arc::new(ScriptedCatalog::with_tracks(vec![creator_track(
+    let catalog = Arc::new(PublishScriptedCatalog::with_tracks(vec![creator_track(
         TRACK_A, "Song A", "Artist A",
     )]));
     let cache = Arc::new(TrackCache::default());

@@ -14,7 +14,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use common::{FixedClock, InMemoryCalendarRepository, ScriptedCatalog};
+use common::{FixedClock, InMemoryCalendarRepository, PublishScriptedCatalog};
 use spotify_adviento::application::calendar::{CalendarRepository, ShareLinkGenerator};
 use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::{
@@ -52,7 +52,7 @@ fn creator_track(id: &str, title: &str) -> CreatorTrack {
     }
 }
 
-fn build_app(catalog: Arc<ScriptedCatalog>) -> Router {
+fn build_app(catalog: Arc<PublishScriptedCatalog>) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(HealthyDb)));
     let repo: Arc<dyn CalendarRepository> = Arc::new(InMemoryCalendarRepository::empty());
     let clock: Arc<dyn Clock> = Arc::new(FixedClock {
@@ -159,7 +159,7 @@ fn validate_schema(definition: &str, instance: &Value) {
 
 #[tokio::test]
 async fn publish_requires_creator_session() {
-    let catalog = Arc::new(ScriptedCatalog::default());
+    let catalog = Arc::new(PublishScriptedCatalog::default());
     let app = build_app(catalog);
 
     let (status, _, body) = post_publish(
@@ -181,7 +181,7 @@ async fn publish_requires_creator_session() {
 
 #[tokio::test]
 async fn publish_returns_201_with_location_schema_valid_body_and_shared_track_cache() {
-    let catalog = Arc::new(ScriptedCatalog::with_tracks(vec![
+    let catalog = Arc::new(PublishScriptedCatalog::with_tracks(vec![
         creator_track(TRACK_A, "Cached Track"),
         creator_track(TRACK_B, "Fallback Track"),
     ]));
@@ -250,7 +250,7 @@ async fn publish_returns_201_with_location_schema_valid_body_and_shared_track_ca
 
 #[tokio::test]
 async fn publish_maps_malformed_validation_unresolvable_and_upstream_errors() {
-    let catalog = Arc::new(ScriptedCatalog::with_tracks(vec![creator_track(
+    let catalog = Arc::new(PublishScriptedCatalog::with_tracks(vec![creator_track(
         TRACK_A, "Song A",
     )]));
     let app = build_app(Arc::clone(&catalog));

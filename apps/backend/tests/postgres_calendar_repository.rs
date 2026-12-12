@@ -1,14 +1,19 @@
 mod common;
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration as StdDuration;
 
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
-use common::FixedClock;
-use spotify_adviento::application::calendar::{CalendarRepository, DiscoverCalendarDay};
+use common::{FixedClock, ScriptedCatalog, poll_until};
+use spotify_adviento::application::calendar::{
+    CalendarRepository, DiscoverCalendarDay, GetCalendarByShareLink,
+};
 use spotify_adviento::application::clock::Clock;
+use spotify_adviento::application::creator_tracks::{CreatorTrack, SpotifyCatalogError};
 use spotify_adviento::domain::calendar::{
     CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
     Track,
@@ -467,17 +472,20 @@ async fn postgres_save_calendar_persists_tracks_upsert_calendar_and_days_in_one_
                 date: day_1,
                 track: existing_track.clone(),
                 discovered_at: None,
+                metadata_synced_at: new_synced_at,
             },
             StoredCalendarDay {
                 date: day_2,
                 track: fresh_track.clone(),
                 discovered_at: None,
+                metadata_synced_at: new_synced_at,
             },
             // Duplicate track across days must persist cleanly.
             StoredCalendarDay {
                 date: day_3,
                 track: existing_track.clone(),
                 discovered_at: None,
+                metadata_synced_at: new_synced_at,
             },
         ],
     };
@@ -543,6 +551,7 @@ async fn postgres_save_calendar_rolls_back_atomically_on_constraint_failure() {
                 is_available: true,
             },
             discovered_at: None,
+            metadata_synced_at: synced_at,
         }],
     };
     repo.save_calendar(&first_calendar, synced_at)
@@ -567,6 +576,7 @@ async fn postgres_save_calendar_rolls_back_atomically_on_constraint_failure() {
                 is_available: true,
             },
             discovered_at: None,
+            metadata_synced_at: synced_at,
         }],
     };
     let err = repo.save_calendar(&colliding_calendar, synced_at).await;
@@ -593,6 +603,196 @@ async fn postgres_save_calendar_rolls_back_atomically_on_constraint_failure() {
         .unwrap();
     sqlx::query("DELETE FROM tracks WHERE spotify_track_id = $1")
         .bind(&first_track_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn postgres_shared_tracks_revalidation_updates_200_degrades_404_and_preserves_transient_errors()
+ {
+    let pool = setup_pool().await;
+    let repo: Arc<dyn CalendarRepository> = Arc::new(PostgresCalendarRepository::new(pool.clone()));
+
+    let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+    let discovered_at = Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap();
+    let stale_synced_at = now - Duration::hours(25);
+
+    let calendar_a = Uuid::new_v4();
+    let calendar_b = Uuid::new_v4();
+    let token_a = unique_22_char_id("reva");
+    let token_b = unique_22_char_id("revb");
+
+    let track_refresh = unique_22_char_id("r200");
+    let track_removed = unique_22_char_id("r404");
+    let track_transient = unique_22_char_id("r503");
+    let track_undiscovered = unique_22_char_id("rund");
+
+    let day_1 = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let day_2 = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+    let day_3 = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+    let day_4 = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+
+    sqlx::query(
+        "INSERT INTO tracks (spotify_track_id, title, artist, cover_url, metadata_synced_at, is_available) \
+         VALUES ($1, 'Old Title', 'Old Artist', 'https://i.scdn.co/image/old', $5, FALSE), \
+                ($2, 'Keep Cached Title', 'Keep Cached Artist', 'https://i.scdn.co/image/keep', $5, TRUE), \
+                ($3, 'Transient Title', 'Transient Artist', 'https://i.scdn.co/image/transient', $5, TRUE), \
+                ($4, 'Undiscovered Title', 'Undiscovered Artist', 'https://i.scdn.co/image/undisc', $5, TRUE)",
+    )
+    .bind(&track_refresh)
+    .bind(&track_removed)
+    .bind(&track_transient)
+    .bind(&track_undiscovered)
+    .bind(stale_synced_at)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO calendars (id, share_token, title, timezone, start_date, end_date) \
+         VALUES ($1, $2, 'Calendar A', 'UTC', $5, $6), \
+                ($3, $4, 'Calendar B', 'UTC', $5, $7)",
+    )
+    .bind(calendar_a)
+    .bind(&token_a)
+    .bind(calendar_b)
+    .bind(&token_b)
+    .bind(day_1)
+    .bind(day_4)
+    .bind(day_2)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Calendar A has all 4 tracks (3 discovered, 1 undiscovered).
+    // Calendar B shares track_refresh and track_removed to prove shared `tracks` table updates propagate.
+    sqlx::query(
+        "INSERT INTO calendar_days (calendar_id, day_date, spotify_track_id, discovered_at) \
+         VALUES ($1, $3, $7, $11), \
+                ($1, $4, $8, $11), \
+                ($1, $5, $9, $11), \
+                ($1, $6, $10, NULL), \
+                ($2, $3, $7, $11), \
+                ($2, $4, $8, $11)",
+    )
+    .bind(calendar_a)
+    .bind(calendar_b)
+    .bind(day_1)
+    .bind(day_2)
+    .bind(day_3)
+    .bind(day_4)
+    .bind(&track_refresh)
+    .bind(&track_removed)
+    .bind(&track_transient)
+    .bind(&track_undiscovered)
+    .bind(discovered_at)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut responses = HashMap::new();
+    responses.insert(
+        track_refresh.clone(),
+        Ok(Some(CreatorTrack {
+            spotify_track_id: SpotifyTrackId::parse(&track_refresh).unwrap(),
+            title: "Refreshed Title".to_string(),
+            artist: "Refreshed Artist".to_string(),
+            album: "Refreshed Album".to_string(),
+            cover_url: "https://i.scdn.co/image/refreshed".to_string(),
+        })),
+    );
+    responses.insert(track_removed.clone(), Ok(None));
+    responses.insert(
+        track_transient.clone(),
+        Err(SpotifyCatalogError::Upstream(
+            "Spotify responded with status 503 Service Unavailable".to_string(),
+        )),
+    );
+    let catalog = Arc::new(ScriptedCatalog::new(responses));
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock { now });
+    let use_case = GetCalendarByShareLink::new(Arc::clone(&repo), catalog.clone(), clock);
+
+    let _ = use_case
+        .execute(&token_a)
+        .await
+        .expect("calendar A should load immediately");
+
+    // Wait for background task to complete all 3 discovered stale tracks.
+    let share_link_b = ShareLink::parse(&token_b).unwrap();
+    poll_until(|| async {
+        let loaded_b = repo
+            .find_by_share_link(&share_link_b)
+            .await
+            .unwrap()
+            .unwrap();
+        (loaded_b.days[0].track.title == "Refreshed Title"
+            && !loaded_b.days[1].track.is_available
+            && catalog.called_ids().len() == 3)
+            .then_some(())
+    })
+    .await;
+
+    // Wait slightly more to ensure transient error path didn't write anything.
+    tokio::time::sleep(StdDuration::from_millis(30)).await;
+
+    let loaded_a = repo
+        .find_by_share_link(&ShareLink::parse(&token_a).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let loaded_b = repo
+        .find_by_share_link(&share_link_b)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // 1. 200 refresh propagated through shared `tracks` table to both calendars.
+    for loaded in [&loaded_a, &loaded_b] {
+        assert_eq!(loaded.days[0].track.title, "Refreshed Title");
+        assert_eq!(loaded.days[0].track.artist, "Refreshed Artist");
+        assert_eq!(
+            loaded.days[0].track.cover_url,
+            "https://i.scdn.co/image/refreshed"
+        );
+        assert!(loaded.days[0].track.is_available);
+        assert_eq!(loaded.days[0].metadata_synced_at, now);
+
+        // 2. 404 degraded is_available = false while preserving cached metadata.
+        assert_eq!(loaded.days[1].track.title, "Keep Cached Title");
+        assert_eq!(loaded.days[1].track.artist, "Keep Cached Artist");
+        assert_eq!(
+            loaded.days[1].track.cover_url,
+            "https://i.scdn.co/image/keep"
+        );
+        assert!(!loaded.days[1].track.is_available);
+        assert_eq!(loaded.days[1].metadata_synced_at, now);
+    }
+
+    // 3. Transient 503 left cached metadata, availability, and stale metadata_synced_at untouched.
+    assert_eq!(loaded_a.days[2].track.title, "Transient Title");
+    assert_eq!(loaded_a.days[2].track.artist, "Transient Artist");
+    assert!(loaded_a.days[2].track.is_available);
+    assert_eq!(loaded_a.days[2].metadata_synced_at, stale_synced_at);
+
+    // 4. Undiscovered track was never queried and remains untouched.
+    assert_eq!(loaded_a.days[3].metadata_synced_at, stale_synced_at);
+    assert!(
+        !catalog.called_ids().contains(&track_undiscovered),
+        "undiscovered track must never trigger background revalidation"
+    );
+
+    sqlx::query("DELETE FROM calendars WHERE id IN ($1, $2)")
+        .bind(calendar_a)
+        .bind(calendar_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM tracks WHERE spotify_track_id IN ($1, $2, $3, $4)")
+        .bind(&track_refresh)
+        .bind(&track_removed)
+        .bind(&track_transient)
+        .bind(&track_undiscovered)
         .execute(&pool)
         .await
         .unwrap();

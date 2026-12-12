@@ -1,4 +1,6 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use std::collections::HashSet;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use chrono_tz::Tz;
 use uuid::Uuid;
 
@@ -8,6 +10,7 @@ pub const MAX_CALENDAR_TITLE_CHARS: usize = 80;
 pub const MAX_CALENDAR_DAYS: usize = 31;
 pub const SHARE_LINK_LENGTH: usize = 22;
 pub const SPOTIFY_TRACK_ID_LENGTH: usize = 22;
+pub const TRACK_METADATA_TTL_SECS: i64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DomainError {
@@ -204,6 +207,7 @@ pub struct StoredCalendarDay {
     pub date: NaiveDate,
     pub track: Track,
     pub discovered_at: Option<DateTime<Utc>>,
+    pub metadata_synced_at: DateTime<Utc>,
 }
 
 impl StoredCalendarDay {
@@ -279,6 +283,21 @@ impl StoredCalendar {
             newly_discovered: day.discovered_at.is_none(),
         })
     }
+
+    pub fn stale_discovered_track_ids(&self, now_utc: DateTime<Utc>) -> Vec<SpotifyTrackId> {
+        let ttl = Duration::seconds(TRACK_METADATA_TTL_SECS);
+        let mut seen = HashSet::new();
+        let mut stale = Vec::new();
+        for day in &self.days {
+            if day.discovered_at.is_some()
+                && now_utc.signed_duration_since(day.metadata_synced_at) > ttl
+                && seen.insert(day.track.spotify_track_id.clone())
+            {
+                stale.push(day.track.spotify_track_id.clone());
+            }
+        }
+        stale
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,4 +333,90 @@ pub struct CalendarView {
     pub end_date: NaiveDate,
     pub current_date: NaiveDate,
     pub days: Vec<CalendarDayView>,
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, TimeZone};
+
+    use super::*;
+
+    fn track(id: &str) -> Track {
+        Track {
+            spotify_track_id: SpotifyTrackId::parse(id).unwrap(),
+            title: format!("Title {id}"),
+            artist: "Artist".to_string(),
+            cover_url: format!("https://i.scdn.co/image/{id}"),
+            is_available: true,
+        }
+    }
+
+    #[test]
+    fn stale_discovered_track_ids_selects_only_discovered_tracks_strictly_older_than_24h_deduplicated()
+     {
+        let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+        let discovered_at = Utc.with_ymd_and_hms(2026, 12, 5, 10, 0, 0).unwrap();
+
+        let stale_id = "4cOdK2wGLETKBW3PvgPWqT";
+        let exact_24h_id = "7qiZfU4dY1lWllzX7mPBI3";
+        let fresh_id = "3n3Ppam7vgaVa1iaRUc9Lp";
+        let stale_available_id = "1111111111111111111111";
+        let stale_locked_id = "2222222222222222222222";
+
+        let calendar = StoredCalendar {
+            id: Uuid::new_v4(),
+            share_link: ShareLink::parse("AbCdEfGhIjKlMnOpQrStUv").unwrap(),
+            title: CalendarTitle::parse_or_default(Some("Test")).unwrap(),
+            timezone: CalendarTimezone::parse("UTC").unwrap(),
+            start_date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            end_date: NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+            days: vec![
+                // Discovered + 24h + 1s old -> stale
+                StoredCalendarDay {
+                    date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+                    track: track(stale_id),
+                    discovered_at: Some(discovered_at),
+                    metadata_synced_at: now - Duration::hours(24) - Duration::seconds(1),
+                },
+                // Duplicate stale discovered track -> should be deduplicated
+                StoredCalendarDay {
+                    date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
+                    track: track(stale_id),
+                    discovered_at: Some(discovered_at),
+                    metadata_synced_at: now - Duration::hours(48),
+                },
+                // Discovered + exact 24h -> NOT stale (strict > 24h)
+                StoredCalendarDay {
+                    date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
+                    track: track(exact_24h_id),
+                    discovered_at: Some(discovered_at),
+                    metadata_synced_at: now - Duration::hours(24),
+                },
+                // Discovered + 23h -> fresh
+                StoredCalendarDay {
+                    date: NaiveDate::from_ymd_opt(2026, 12, 4).unwrap(),
+                    track: track(fresh_id),
+                    discovered_at: Some(discovered_at),
+                    metadata_synced_at: now - Duration::hours(23),
+                },
+                // Available (not discovered) + 48h -> must NOT trigger refresh
+                StoredCalendarDay {
+                    date: NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+                    track: track(stale_available_id),
+                    discovered_at: None,
+                    metadata_synced_at: now - Duration::hours(48),
+                },
+                // Locked (future) + 48h -> must NOT trigger refresh
+                StoredCalendarDay {
+                    date: NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+                    track: track(stale_locked_id),
+                    discovered_at: None,
+                    metadata_synced_at: now - Duration::hours(48),
+                },
+            ],
+        };
+
+        let stale = calendar.stale_discovered_track_ids(now);
+        assert_eq!(stale, vec![SpotifyTrackId::parse(stale_id).unwrap()]);
+    }
 }

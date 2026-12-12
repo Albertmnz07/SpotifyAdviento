@@ -9,7 +9,8 @@ import {
   INITIAL_PLAYBACK_SLICE,
   SpotifyEmbedManager,
   onPlaybackUpdate,
-  startPlayback,
+  resolveDiscoveredDayActivation,
+  type DiscoveredDayActivation,
   type PlaybackSlice,
   type PlaybackUpdateEvent,
 } from "./playback.js";
@@ -146,13 +147,16 @@ function populateCalendarDayElement(
     return;
   }
 
+  const { track } = calendarDay;
   dayEl.classList.add("state-discovered", "is-interactive");
+  if (!track.is_available) {
+    dayEl.classList.add("state-unavailable");
+  }
   if (isPlaying) {
     dayEl.classList.add("state-playing");
   }
   dayEl.setAttribute("aria-pressed", isPlaying ? "true" : "false");
 
-  const { track } = calendarDay;
   const trackRow = createElement("div", "track-mini");
   const coverImg = createElement("img", "cover-art");
   coverImg.src = track.cover_url;
@@ -239,7 +243,11 @@ function createInlineDrawer(weekIndex: number, onClose: () => void): MountedDraw
   };
 }
 
-function updateDrawerMetadata(drawer: MountedDrawer, discoveredDay: DiscoveredCalendarDay): void {
+function updateDrawerMetadata(
+  drawer: MountedDrawer,
+  discoveredDay: DiscoveredCalendarDay,
+  activation: DiscoveredDayActivation,
+): void {
   const { track } = discoveredDay;
   drawer.dateEl.textContent = formatIsoDateRange(discoveredDay.date, discoveredDay.date);
   drawer.coverEl.src = track.cover_url;
@@ -248,13 +256,9 @@ function updateDrawerMetadata(drawer: MountedDrawer, discoveredDay: DiscoveredCa
   drawer.artistEl.textContent = track.artist;
   drawer.openLinkEl.href = track.spotify_url;
 
-  if (track.is_available) {
-    drawer.unavailableEl.hidden = true;
-    drawer.unavailableEl.textContent = "";
-  } else {
-    drawer.unavailableEl.hidden = false;
-    drawer.unavailableEl.textContent = "This Track is currently unavailable on Spotify.";
-  }
+  drawer.unavailableEl.hidden = activation.unavailableNotice === null;
+  drawer.unavailableEl.textContent = activation.unavailableNotice ?? "";
+  drawer.embedMountEl.hidden = activation.hideEmbedMount;
 }
 
 function renderCalendar(
@@ -391,7 +395,8 @@ function renderCalendar(
   };
 
   const openAndPlayDay = (discoveredDay: DiscoveredCalendarDay, weekIndex: number): void => {
-    setPlayback(startPlayback(discoveredDay.date));
+    const activation = resolveDiscoveredDayActivation(discoveredDay);
+    setPlayback(activation.playback);
     refreshDayElement(discoveredDay.date);
 
     const targetWeekWrap = weekWraps[weekIndex];
@@ -407,13 +412,17 @@ function renderCalendar(
       targetWeekWrap.append(activeDrawer.drawerEl);
     }
 
-    updateDrawerMetadata(activeDrawer, discoveredDay);
-    embedManager.playInMount(
-      activeDrawer.embedMountEl,
-      weekIndex,
-      discoveredDay.track.spotify_uri,
-      handlePlaybackUpdate,
-    );
+    updateDrawerMetadata(activeDrawer, discoveredDay, activation);
+    if (activation.shouldPlayEmbed) {
+      embedManager.playInMount(
+        activeDrawer.embedMountEl,
+        weekIndex,
+        discoveredDay.track.spotify_uri,
+        handlePlaybackUpdate,
+      );
+    } else {
+      embedManager.stop();
+    }
   };
 
   const handleDayActivation = async (date: string, weekIndex: number): Promise<void> => {

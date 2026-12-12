@@ -54,6 +54,7 @@ impl CalendarServices {
         Self {
             get_calendar: Arc::new(GetCalendarByShareLink::new(
                 Arc::clone(&repository),
+                Arc::clone(&catalog),
                 Arc::clone(&clock),
             )),
             discover_calendar_day: Arc::new(DiscoverCalendarDay::new(
