@@ -18,15 +18,16 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use common::{FixedClock, InMemoryCalendarRepository};
-use spotify_adviento::application::calendar::GetCalendarByShareLink;
+use spotify_adviento::application::calendar::CalendarRepository;
+use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::creator_tracks::{
     CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort,
 };
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::SpotifyTrackId;
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
-use spotify_adviento::infrastructure::http::build_router;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
+use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
 
 const SECRET: &str = "super-secret-creator-key";
 const ID_A: &str = "4uLU6hMCjMI75M1A2tKUQC";
@@ -78,15 +79,14 @@ impl SpotifyCatalogPort for ScriptedCatalog {
 
 fn router_with(services: CreatorTrackServices) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(HealthyDb)));
-    let get_calendar = Arc::new(GetCalendarByShareLink::new(
-        Arc::new(InMemoryCalendarRepository::empty()),
-        Arc::new(FixedClock {
-            now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
-        }),
-    ));
+    let calendar_repo: Arc<dyn CalendarRepository> = Arc::new(InMemoryCalendarRepository::empty());
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock {
+        now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
+    });
+    let calendars = CalendarServices::new(calendar_repo, clock);
     build_router(
         check_health,
-        get_calendar,
+        calendars,
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist-missing"),
         CreatorAuthConfig::new(SECRET, false),
         services,

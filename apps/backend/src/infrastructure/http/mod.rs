@@ -10,13 +10,17 @@ use axum::extract::{FromRef, Path, State};
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use chrono::NaiveDate;
 use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::application::calendar::{GetCalendarByShareLink, GetCalendarError};
+use crate::application::calendar::{
+    CalendarRepository, DiscoverCalendarDay, DiscoverCalendarDayError, GetCalendarByShareLink,
+    GetCalendarError,
+};
+use crate::application::clock::Clock;
 use crate::application::health::{CheckHealth, HealthCheckError};
 use crate::domain::HealthStatus;
 use crate::domain::calendar::{CalendarDayView, CalendarView, Track};
@@ -30,10 +34,28 @@ use crate::infrastructure::http::creator_tracks::{
 use crate::infrastructure::http::error::ApiErrorResponse;
 
 #[derive(Clone)]
+pub struct CalendarServices {
+    pub get_calendar: Arc<GetCalendarByShareLink>,
+    pub discover_calendar_day: Arc<DiscoverCalendarDay>,
+}
+
+impl CalendarServices {
+    pub fn new(repository: Arc<dyn CalendarRepository>, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            get_calendar: Arc::new(GetCalendarByShareLink::new(
+                Arc::clone(&repository),
+                Arc::clone(&clock),
+            )),
+            discover_calendar_day: Arc::new(DiscoverCalendarDay::new(repository, clock)),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct AppState {
     check_health: Arc<CheckHealth>,
     creator_auth: Arc<CreatorAuth>,
-    get_calendar: Arc<GetCalendarByShareLink>,
+    calendars: CalendarServices,
     creator_tracks: Arc<CreatorTrackServices>,
 }
 
@@ -121,7 +143,7 @@ impl From<CalendarView> for CalendarResponseDto {
 
 pub fn build_router(
     check_health: Arc<CheckHealth>,
-    get_calendar: Arc<GetCalendarByShareLink>,
+    calendars: CalendarServices,
     static_dir: PathBuf,
     creator_auth_config: CreatorAuthConfig,
     creator_tracks: CreatorTrackServices,
@@ -129,7 +151,7 @@ pub fn build_router(
     let state = AppState {
         check_health,
         creator_auth: Arc::new(CreatorAuth::new(creator_auth_config)),
-        get_calendar,
+        calendars,
         creator_tracks: Arc::new(creator_tracks),
     };
     let index_html = static_dir.join("index.html");
@@ -163,6 +185,10 @@ pub fn build_router(
         .route("/health", get(health_handler))
         .nest("/creator", creator_router)
         .route("/calendars/{token}", get(get_calendar_handler))
+        .route(
+            "/calendars/{token}/days/{date}/discover",
+            post(discover_calendar_day_handler),
+        )
         .fallback(api_not_found);
 
     Router::new()
@@ -196,7 +222,7 @@ async fn get_calendar_handler(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Response {
-    match state.get_calendar.execute(&token).await {
+    match state.calendars.get_calendar.execute(&token).await {
         Ok(calendar_view) => (
             StatusCode::OK,
             Json(CalendarResponseDto::from(calendar_view)),
@@ -208,6 +234,42 @@ async fn get_calendar_handler(
         Err(GetCalendarError::Repository(reason)) => {
             tracing::error!(error = %reason, "failed to fetch calendar");
             ApiErrorResponse::internal_error("Failed to load calendar").into_response()
+        }
+    }
+}
+
+async fn discover_calendar_day_handler(
+    State(state): State<AppState>,
+    Path((token, date)): Path<(String, String)>,
+) -> Response {
+    match state
+        .calendars
+        .discover_calendar_day
+        .execute(&token, &date)
+        .await
+    {
+        Ok(discovered) => (
+            StatusCode::OK,
+            Json(CalendarDayDto::Discovered {
+                date: discovered.date,
+                track: TrackDto::from(discovered.track),
+            }),
+        )
+            .into_response(),
+        Err(DiscoverCalendarDayError::InvalidDate) => {
+            ApiErrorResponse::invalid_request("Date must be a valid YYYY-MM-DD calendar date")
+                .into_response()
+        }
+        Err(DiscoverCalendarDayError::NotFound) => {
+            ApiErrorResponse::not_found("Calendar day not found").into_response()
+        }
+        Err(DiscoverCalendarDayError::Locked) => {
+            ApiErrorResponse::calendar_day_locked("This calendar day is locked until its date")
+                .into_response()
+        }
+        Err(DiscoverCalendarDayError::Repository(reason)) => {
+            tracing::error!(error = %reason, "failed to discover calendar day");
+            ApiErrorResponse::internal_error("Failed to discover calendar day").into_response()
         }
     }
 }

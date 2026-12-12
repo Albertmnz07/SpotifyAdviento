@@ -4,13 +4,14 @@ use std::sync::Arc;
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
-use spotify_adviento::application::calendar::GetCalendarByShareLink;
+use spotify_adviento::application::calendar::CalendarRepository;
+use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::health::CheckHealth;
 use spotify_adviento::infrastructure::clock::SystemClock;
 use spotify_adviento::infrastructure::config::AppConfig;
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
-use spotify_adviento::infrastructure::http::build_router;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
+use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
 use spotify_adviento::infrastructure::postgres::{
     PostgresCalendarRepository, PostgresHealthCheck, run_migrations,
 };
@@ -36,9 +37,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let check_health = Arc::new(CheckHealth::new(health_port));
 
     let auth_config = CreatorAuthConfig::new(config.creator_secret.clone(), config.cookie_secure);
-    let calendar_repo = Arc::new(PostgresCalendarRepository::new(pool));
-    let clock = Arc::new(SystemClock);
-    let get_calendar = Arc::new(GetCalendarByShareLink::new(calendar_repo, clock));
+    let calendar_repo: Arc<dyn CalendarRepository> =
+        Arc::new(PostgresCalendarRepository::new(pool));
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let calendars = CalendarServices::new(calendar_repo, clock);
 
     let catalog = SpotifyWebApiCatalog::new(SpotifyCredentials {
         client_id: config.spotify_client_id.clone(),
@@ -48,7 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = build_router(
         check_health,
-        get_calendar,
+        calendars,
         config.static_dir.clone(),
         auth_config,
         CreatorTrackServices::new(catalog),

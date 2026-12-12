@@ -17,15 +17,16 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
-use spotify_adviento::application::calendar::{CalendarRepository, GetCalendarByShareLink};
+use spotify_adviento::application::calendar::CalendarRepository;
+use spotify_adviento::application::clock::Clock;
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::{
     CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
     Track,
 };
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
-use spotify_adviento::infrastructure::http::build_router;
 use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
+use spotify_adviento::infrastructure::http::{CalendarServices, build_router};
 
 struct FakeHealthCheck {
     healthy: bool,
@@ -63,15 +64,14 @@ fn build_test_router_with_auth(
     auth_config: CreatorAuthConfig,
 ) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck { healthy })));
-    let get_calendar = Arc::new(GetCalendarByShareLink::new(
-        Arc::new(InMemoryCalendarRepository::empty()),
-        Arc::new(FixedClock {
-            now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
-        }),
-    ));
+    let calendar_repo: Arc<dyn CalendarRepository> = Arc::new(InMemoryCalendarRepository::empty());
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock {
+        now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
+    });
+    let calendars = CalendarServices::new(calendar_repo, clock);
     build_router(
         check_health,
-        get_calendar,
+        calendars,
         static_dir,
         auth_config,
         CreatorTrackServices::new(Arc::new(EmptyCatalog)),
@@ -85,13 +85,11 @@ fn build_test_router_with_calendar(
     static_dir: PathBuf,
 ) -> Router {
     let check_health = Arc::new(CheckHealth::new(Arc::new(FakeHealthCheck { healthy })));
-    let get_calendar = Arc::new(GetCalendarByShareLink::new(
-        calendar_repo,
-        Arc::new(FixedClock { now }),
-    ));
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock { now });
+    let calendars = CalendarServices::new(calendar_repo, clock);
     build_router(
         check_health,
-        get_calendar,
+        calendars,
         static_dir,
         CreatorAuthConfig::new(TEST_CREATOR_SECRET, false),
         CreatorTrackServices::new(Arc::new(EmptyCatalog)),
@@ -779,4 +777,171 @@ async fn protected_creator_routes_require_valid_session_cookie() {
     assert_eq!(auth_status, StatusCode::NOT_FOUND);
     validate_against_definition("ApiError", &auth_payload);
     assert_eq!(auth_payload["code"], "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn post_discover_enforces_exact_precedence_and_validates_against_schema() {
+    let token = "AbCdEfGhIjKlMnOpQrStUv";
+    let calendar = StoredCalendar {
+        id: Uuid::new_v4(),
+        share_link: ShareLink::parse(token).unwrap(),
+        title: CalendarTitle::parse_or_default(Some("Holiday Mix")).unwrap(),
+        timezone: CalendarTimezone::parse("Europe/Madrid").unwrap(),
+        start_date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        end_date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
+        days: vec![
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse("4cOdK2wGLETKBW3PvgPWqT").unwrap(),
+                    title: "Day One Track".to_string(),
+                    artist: "Artist One".to_string(),
+                    cover_url: "https://i.scdn.co/image/cover1".to_string(),
+                    is_available: true,
+                },
+                discovered_at: None,
+            },
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse("7qiZfU4dY1lWllzX7mPBI3").unwrap(),
+                    title: "Day Two Track".to_string(),
+                    artist: "Artist Two".to_string(),
+                    cover_url: "https://i.scdn.co/image/cover2".to_string(),
+                    is_available: false,
+                },
+                discovered_at: None,
+            },
+            StoredCalendarDay {
+                date: NaiveDate::from_ymd_opt(2026, 12, 3).unwrap(),
+                track: Track {
+                    spotify_track_id: SpotifyTrackId::parse("3n3Ppam7vgaVa1iaRUc9Lp").unwrap(),
+                    title: "Future Track".to_string(),
+                    artist: "Future Artist".to_string(),
+                    cover_url: "https://i.scdn.co/image/cover3".to_string(),
+                    is_available: true,
+                },
+                discovered_at: None,
+            },
+        ],
+    };
+
+    let app = build_test_router_with_calendar(
+        true,
+        Arc::new(InMemoryCalendarRepository::with_calendars(vec![calendar])),
+        // 2026-12-01 23:30:00 UTC -> 2026-12-02 00:30:00 CET in Europe/Madrid
+        Utc.with_ymd_and_hms(2026, 12, 1, 23, 30, 0).unwrap(),
+        default_static_dir(),
+    );
+
+    let post_discover = |uri: String| {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    // (1) Malformed date -> 400 INVALID_REQUEST (even with malformed/unknown token).
+    for bad_date in ["not-a-date", "2026-12-1", "2026-02-30"] {
+        let (status, _, payload) = send_json_request(
+            app.clone(),
+            post_discover(format!("/api/calendars/short/days/{bad_date}/discover")),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "expected 400 for malformed date {bad_date}"
+        );
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "INVALID_REQUEST");
+    }
+
+    // (2) Unknown or malformed token -> 404 NOT_FOUND.
+    for bad_token in ["short", "UnknownValid22CharTokn"] {
+        let (status, _, payload) = send_json_request(
+            app.clone(),
+            post_discover(format!(
+                "/api/calendars/{bad_token}/days/2026-12-01/discover"
+            )),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "expected 404 for unknown/malformed token {bad_token}"
+        );
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "NOT_FOUND");
+    }
+
+    // (3) Date outside [start_date, end_date] -> 404 NOT_FOUND (even if future).
+    for out_of_range in ["2026-11-30", "2026-12-04"] {
+        let (status, _, payload) = send_json_request(
+            app.clone(),
+            post_discover(format!(
+                "/api/calendars/{token}/days/{out_of_range}/discover"
+            )),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "expected 404 for out-of-range date {out_of_range}"
+        );
+        validate_against_definition("ApiError", &payload);
+        assert_eq!(payload["code"], "NOT_FOUND");
+    }
+
+    // (4) Locked future date -> 403 CALENDAR_DAY_LOCKED.
+    let (locked_status, _, locked_payload) = send_json_request(
+        app.clone(),
+        post_discover(format!("/api/calendars/{token}/days/2026-12-03/discover")),
+    )
+    .await;
+    assert_eq!(locked_status, StatusCode::FORBIDDEN);
+    validate_against_definition("ApiError", &locked_payload);
+    assert_eq!(locked_payload["code"], "CALENDAR_DAY_LOCKED");
+
+    // (5) Available date (out of order: Dec 2 before Dec 1) -> 200 OK DiscoveredCalendarDay.
+    let (ok_status, _, ok_payload) = send_json_request(
+        app.clone(),
+        post_discover(format!("/api/calendars/{token}/days/2026-12-02/discover")),
+    )
+    .await;
+    assert_eq!(ok_status, StatusCode::OK);
+    validate_against_definition("DiscoveredCalendarDay", &ok_payload);
+    assert_eq!(ok_payload["date"], "2026-12-02");
+    assert_eq!(ok_payload["state"], "discovered");
+    assert_eq!(ok_payload["track"]["title"], "Day Two Track");
+    assert_eq!(ok_payload["track"]["is_available"], false);
+    assert_eq!(
+        ok_payload["track"]["spotify_uri"],
+        "spotify:track:7qiZfU4dY1lWllzX7mPBI3"
+    );
+    assert_eq!(
+        ok_payload["track"]["spotify_url"],
+        "https://open.spotify.com/track/7qiZfU4dY1lWllzX7mPBI3"
+    );
+
+    // Repeat POST on already-discovered day is idempotent -> 200 OK with identical payload.
+    let (repeat_status, _, repeat_payload) = send_json_request(
+        app.clone(),
+        post_discover(format!("/api/calendars/{token}/days/2026-12-02/discover")),
+    )
+    .await;
+    assert_eq!(repeat_status, StatusCode::OK);
+    validate_against_definition("DiscoveredCalendarDay", &repeat_payload);
+    assert_eq!(repeat_payload, ok_payload);
+
+    // Subsequent GET /api/calendars/{token} reflects shared discovery for all Visitors.
+    let (get_status, get_payload) =
+        get_json_from_router(app, &format!("/api/calendars/{token}")).await;
+    assert_eq!(get_status, StatusCode::OK);
+    validate_against_definition("CalendarResponse", &get_payload);
+    assert_eq!(get_payload["days"][0]["state"], "available");
+    assert_eq!(get_payload["days"][1]["state"], "discovered");
+    assert_eq!(get_payload["days"][1]["track"]["title"], "Day Two Track");
+    assert_eq!(get_payload["days"][2]["state"], "locked");
 }
