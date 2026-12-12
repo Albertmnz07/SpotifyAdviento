@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod creator_tracks;
 pub mod error;
 
 use std::path::PathBuf;
@@ -24,14 +25,18 @@ use crate::infrastructure::http::auth::{
     CreatorAuth, CreatorAuthConfig, delete_creator_session, get_creator_session,
     post_creator_session, require_creator_session,
 };
+use crate::infrastructure::http::creator_tracks::{
+    CreatorTrackServices, get_track_handler, rate_limit_creator_tracks, search_tracks_handler,
+};
 use crate::infrastructure::http::error::ApiErrorResponse;
 
 #[derive(Clone)]
-struct AppState {
+pub(crate) struct AppState {
     check_health: Arc<CheckHealth>,
     creator_auth: Arc<CreatorAuth>,
     get_calendar: Arc<GetCalendarByShareLink>,
     discover_calendar_day: Arc<DiscoverCalendarDay>,
+    creator_tracks: Arc<CreatorTrackServices>,
 }
 
 impl FromRef<AppState> for Arc<CreatorAuth> {
@@ -122,17 +127,27 @@ pub fn build_router(
     discover_calendar_day: Arc<DiscoverCalendarDay>,
     static_dir: PathBuf,
     creator_auth_config: CreatorAuthConfig,
+    creator_tracks: CreatorTrackServices,
 ) -> Router {
     let state = AppState {
         check_health,
         creator_auth: Arc::new(CreatorAuth::new(creator_auth_config)),
         get_calendar,
         discover_calendar_day,
+        creator_tracks: Arc::new(creator_tracks),
     };
     let index_html = static_dir.join("index.html");
 
+    let track_router = Router::new()
+        .route("/tracks/search", get(search_tracks_handler))
+        .route("/tracks/{spotify_track_id}", get(get_track_handler))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit_creator_tracks,
+        ));
+
     let protected_creator_router =
-        Router::new()
+        track_router
             .fallback(api_not_found)
             .layer(middleware::from_fn_with_state(
                 state.clone(),

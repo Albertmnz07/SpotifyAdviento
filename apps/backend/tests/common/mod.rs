@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -81,5 +82,31 @@ impl CalendarRepository for InMemoryCalendarRepository {
             }
         }
         Box::pin(async { Ok(()) })
+    }
+}
+
+/// Catalog that never finds anything; for tests that do not exercise Spotify.
+#[allow(dead_code)]
+pub struct EmptyCatalog;
+
+impl spotify_adviento::application::creator_tracks::SpotifyCatalogPort for EmptyCatalog {
+    fn search_tracks<'a>(
+        &'a self,
+        _query: &'a str,
+    ) -> spotify_adviento::application::creator_tracks::CatalogFuture<
+        'a,
+        Vec<spotify_adviento::application::creator_tracks::CreatorTrack>,
+    > {
+        Box::pin(async { Ok(vec![]) })
+    }
+
+    fn get_track<'a>(
+        &'a self,
+        _id: &'a spotify_adviento::domain::calendar::SpotifyTrackId,
+    ) -> spotify_adviento::application::creator_tracks::CatalogFuture<
+        'a,
+        Option<spotify_adviento::application::creator_tracks::CreatorTrack>,
+    > {
+        Box::pin(async { Ok(None) })
     }
 }
