@@ -1,21 +1,19 @@
 mod common;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
-use common::FixedClock;
+use common::{FixedClock, ScriptedCatalog, poll_until};
 use spotify_adviento::application::calendar::{
     CalendarRepository, DiscoverCalendarDay, GetCalendarByShareLink,
 };
 use spotify_adviento::application::clock::Clock;
-use spotify_adviento::application::creator_tracks::{
-    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort,
-};
+use spotify_adviento::application::creator_tracks::{CreatorTrack, SpotifyCatalogError};
 use spotify_adviento::domain::calendar::{ShareLink, SpotifyTrackId};
 use spotify_adviento::infrastructure::postgres::{PostgresCalendarRepository, run_migrations};
 
@@ -417,43 +415,6 @@ async fn postgres_discovery_is_idempotent_under_repeated_and_concurrent_mutation
         .unwrap();
 }
 
-struct PostgresRevalidationCatalog {
-    responses: Mutex<HashMap<String, Result<Option<CreatorTrack>, SpotifyCatalogError>>>,
-    called_ids: Mutex<Vec<String>>,
-}
-
-impl PostgresRevalidationCatalog {
-    fn new(responses: HashMap<String, Result<Option<CreatorTrack>, SpotifyCatalogError>>) -> Self {
-        Self {
-            responses: Mutex::new(responses),
-            called_ids: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn called_ids(&self) -> Vec<String> {
-        self.called_ids.lock().unwrap().clone()
-    }
-}
-
-impl SpotifyCatalogPort for PostgresRevalidationCatalog {
-    fn search_tracks<'a>(&'a self, _query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-
-    fn get_track<'a>(&'a self, id: &'a SpotifyTrackId) -> CatalogFuture<'a, Option<CreatorTrack>> {
-        let key = id.as_str().to_string();
-        self.called_ids.lock().unwrap().push(key.clone());
-        let response = self
-            .responses
-            .lock()
-            .unwrap()
-            .get(&key)
-            .cloned()
-            .unwrap_or(Ok(None));
-        Box::pin(async move { response })
-    }
-}
-
 #[tokio::test]
 async fn postgres_shared_tracks_revalidation_updates_200_degrades_404_and_preserves_transient_errors()
  {
@@ -555,7 +516,7 @@ async fn postgres_shared_tracks_revalidation_updates_200_degrades_404_and_preser
             "Spotify responded with status 503 Service Unavailable".to_string(),
         )),
     );
-    let catalog = Arc::new(PostgresRevalidationCatalog::new(responses));
+    let catalog = Arc::new(ScriptedCatalog::new(responses));
     let clock: Arc<dyn Clock> = Arc::new(FixedClock { now });
     let use_case = GetCalendarByShareLink::new(Arc::clone(&repo), catalog.clone(), clock);
 
@@ -566,20 +527,18 @@ async fn postgres_shared_tracks_revalidation_updates_200_degrades_404_and_preser
 
     // Wait for background task to complete all 3 discovered stale tracks.
     let share_link_b = ShareLink::parse(&token_b).unwrap();
-    for _ in 0..100 {
+    poll_until(|| async {
         let loaded_b = repo
             .find_by_share_link(&share_link_b)
             .await
             .unwrap()
             .unwrap();
-        if loaded_b.days[0].track.title == "Refreshed Title"
+        (loaded_b.days[0].track.title == "Refreshed Title"
             && !loaded_b.days[1].track.is_available
-            && catalog.called_ids().len() == 3
-        {
-            break;
-        }
-        tokio::time::sleep(StdDuration::from_millis(15)).await;
-    }
+            && catalog.called_ids().len() == 3)
+            .then_some(())
+    })
+    .await;
 
     // Wait slightly more to ensure transient error path didn't write anything.
     tokio::time::sleep(StdDuration::from_millis(30)).await;

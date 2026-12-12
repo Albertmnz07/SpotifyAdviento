@@ -12,6 +12,13 @@ use crate::domain::calendar::{
     StoredCalendar, parse_calendar_date,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackMetadataUpdate<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub cover_url: &'a str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalendarRepositoryError {
     Storage(String),
@@ -52,9 +59,7 @@ pub trait CalendarRepository: Send + Sync {
     fn update_track_metadata(
         &self,
         spotify_track_id: &SpotifyTrackId,
-        title: &str,
-        artist: &str,
-        cover_url: &str,
+        metadata: TrackMetadataUpdate<'_>,
         synced_at: DateTime<Utc>,
     ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>>;
 
@@ -129,9 +134,11 @@ async fn revalidate_track(
             if let Err(err) = repository
                 .update_track_metadata(
                     track_id,
-                    &fresh.title,
-                    &fresh.artist,
-                    &fresh.cover_url,
+                    TrackMetadataUpdate {
+                        title: &fresh.title,
+                        artist: &fresh.artist,
+                        cover_url: &fresh.cover_url,
+                    },
                     synced_at,
                 )
                 .await

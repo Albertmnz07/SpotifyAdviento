@@ -52,7 +52,7 @@ test("resolveDiscoveredDayActivation falls back without playing embed for unavai
     date: "2026-12-05",
     track: {
       spotify_track_id: "7qiZfU4dY1lWllzX7mPBI3",
-      title: "Removed Song",
+      title: "Removed Track",
       artist: "Cached Artist",
       cover_url: "https://i.scdn.co/image/cached",
       is_available: false,
@@ -72,7 +72,7 @@ test("resolveDiscoveredDayActivation resumes embed playback for available track 
     date: "2026-12-05",
     track: {
       spotify_track_id: "7qiZfU4dY1lWllzX7mPBI3",
-      title: "Removed Song",
+      title: "Removed Track",
       artist: "Cached Artist",
       cover_url: "https://i.scdn.co/image/cached",
       is_available: false,
@@ -86,7 +86,7 @@ test("resolveDiscoveredDayActivation resumes embed playback for available track 
     date: "2026-12-06",
     track: {
       spotify_track_id: "4cOdK2wGLETKBW3PvgPWqT",
-      title: "Working Song",
+      title: "Working Track",
       artist: "Working Artist",
       cover_url: "https://i.scdn.co/image/working",
       is_available: true,

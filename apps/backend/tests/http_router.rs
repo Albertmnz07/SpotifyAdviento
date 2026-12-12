@@ -1,5 +1,6 @@
 mod common;
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -16,12 +17,10 @@ use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
+use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository, ScriptedCatalog, poll_until};
 use spotify_adviento::application::calendar::CalendarRepository;
 use spotify_adviento::application::clock::Clock;
-use spotify_adviento::application::creator_tracks::{
-    CatalogFuture, CreatorTrack, SpotifyCatalogPort,
-};
+use spotify_adviento::application::creator_tracks::{CreatorTrack, SpotifyCatalogPort};
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::{
     CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
@@ -972,26 +971,6 @@ async fn post_discover_enforces_exact_precedence_and_validates_against_schema() 
     assert_eq!(get_payload["days"][2]["state"], "locked");
 }
 
-struct RevalidationStubCatalog {
-    refreshed_id: String,
-    refreshed_track: CreatorTrack,
-}
-
-impl SpotifyCatalogPort for RevalidationStubCatalog {
-    fn search_tracks<'a>(&'a self, _query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-
-    fn get_track<'a>(&'a self, id: &'a SpotifyTrackId) -> CatalogFuture<'a, Option<CreatorTrack>> {
-        let result = if id.as_str() == self.refreshed_id {
-            Some(self.refreshed_track.clone())
-        } else {
-            None
-        };
-        Box::pin(async move { Ok(result) })
-    }
-}
-
 #[tokio::test]
 async fn get_api_calendar_triggers_background_revalidation_and_validates_updated_and_unavailable_tracks()
  {
@@ -1039,16 +1018,18 @@ async fn get_api_calendar_triggers_background_revalidation_and_validates_updated
     };
 
     let repo = Arc::new(InMemoryCalendarRepository::with_calendars(vec![calendar]));
-    let catalog: Arc<dyn SpotifyCatalogPort> = Arc::new(RevalidationStubCatalog {
-        refreshed_id: refreshed_id.to_string(),
-        refreshed_track: CreatorTrack {
+    let mut responses = HashMap::new();
+    responses.insert(
+        refreshed_id.to_string(),
+        Ok(Some(CreatorTrack {
             spotify_track_id: SpotifyTrackId::parse(refreshed_id).unwrap(),
             title: "Fresh Title".to_string(),
             artist: "Fresh Artist".to_string(),
             album: "Fresh Album".to_string(),
             cover_url: "https://i.scdn.co/image/fresh".to_string(),
-        },
-    });
+        })),
+    );
+    let catalog: Arc<dyn SpotifyCatalogPort> = Arc::new(ScriptedCatalog::new(responses));
     let app =
         build_test_router_with_calendar_and_catalog(true, repo, catalog, now, default_static_dir());
 
@@ -1061,19 +1042,15 @@ async fn get_api_calendar_triggers_background_revalidation_and_validates_updated
     assert_eq!(payload_1["days"][1]["track"]["is_available"], true);
 
     // Wait briefly for the spawned background revalidation task to finish.
-    let mut payload_2 = payload_1;
-    for _ in 0..50 {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    let payload_2 = poll_until(|| async {
         let (status, payload) =
             get_json_from_router(app.clone(), &format!("/api/calendars/{token}")).await;
         assert_eq!(status, StatusCode::OK);
-        if payload["days"][0]["track"]["title"] == "Fresh Title"
-            && payload["days"][1]["track"]["is_available"] == false
-        {
-            payload_2 = payload;
-            break;
-        }
-    }
+        (payload["days"][0]["track"]["title"] == "Fresh Title"
+            && payload["days"][1]["track"]["is_available"] == false)
+            .then_some(payload)
+    })
+    .await;
 
     validate_against_definition("CalendarResponse", &payload_2);
     assert_eq!(payload_2["days"][0]["track"]["title"], "Fresh Title");

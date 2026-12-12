@@ -8,9 +8,9 @@ import { createElement } from "./dom.js";
 import {
   INITIAL_PLAYBACK_SLICE,
   SpotifyEmbedManager,
-  UNAVAILABLE_TRACK_NOTICE,
   onPlaybackUpdate,
   resolveDiscoveredDayActivation,
+  type DiscoveredDayActivation,
   type PlaybackSlice,
   type PlaybackUpdateEvent,
 } from "./playback.js";
@@ -243,7 +243,11 @@ function createInlineDrawer(weekIndex: number, onClose: () => void): MountedDraw
   };
 }
 
-function updateDrawerMetadata(drawer: MountedDrawer, discoveredDay: DiscoveredCalendarDay): void {
+function updateDrawerMetadata(
+  drawer: MountedDrawer,
+  discoveredDay: DiscoveredCalendarDay,
+  activation: DiscoveredDayActivation,
+): void {
   const { track } = discoveredDay;
   drawer.dateEl.textContent = formatIsoDateRange(discoveredDay.date, discoveredDay.date);
   drawer.coverEl.src = track.cover_url;
@@ -252,15 +256,9 @@ function updateDrawerMetadata(drawer: MountedDrawer, discoveredDay: DiscoveredCa
   drawer.artistEl.textContent = track.artist;
   drawer.openLinkEl.href = track.spotify_url;
 
-  if (track.is_available) {
-    drawer.unavailableEl.hidden = true;
-    drawer.unavailableEl.textContent = "";
-    drawer.embedMountEl.hidden = false;
-  } else {
-    drawer.unavailableEl.hidden = false;
-    drawer.unavailableEl.textContent = UNAVAILABLE_TRACK_NOTICE;
-    drawer.embedMountEl.hidden = true;
-  }
+  drawer.unavailableEl.hidden = activation.unavailableNotice === null;
+  drawer.unavailableEl.textContent = activation.unavailableNotice ?? "";
+  drawer.embedMountEl.hidden = activation.hideEmbedMount;
 }
 
 function renderCalendar(
@@ -414,8 +412,7 @@ function renderCalendar(
       targetWeekWrap.append(activeDrawer.drawerEl);
     }
 
-    updateDrawerMetadata(activeDrawer, discoveredDay);
-    activeDrawer.embedMountEl.hidden = activation.hideEmbedMount;
+    updateDrawerMetadata(activeDrawer, discoveredDay, activation);
     if (activation.shouldPlayEmbed) {
       embedManager.playInMount(
         activeDrawer.embedMountEl,

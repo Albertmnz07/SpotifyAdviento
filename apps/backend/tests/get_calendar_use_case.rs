@@ -1,20 +1,18 @@
 mod common;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
+use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository, ScriptedCatalog, poll_until};
 use spotify_adviento::application::calendar::{
     CalendarRepository, GetCalendarByShareLink, GetCalendarError,
 };
-use spotify_adviento::application::creator_tracks::{
-    CatalogFuture, CreatorTrack, SpotifyCatalogError, SpotifyCatalogPort,
-};
+use spotify_adviento::application::creator_tracks::{CreatorTrack, SpotifyCatalogError};
 use spotify_adviento::domain::calendar::{
     CalendarDayView, CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar,
     StoredCalendarDay, Track,
@@ -252,72 +250,6 @@ async fn get_calendar_returns_uniform_not_found_for_unknown_or_malformed_share_l
     }
 }
 
-struct GatedScriptedCatalog {
-    responses: Mutex<HashMap<String, Result<Option<CreatorTrack>, SpotifyCatalogError>>>,
-    called_ids: Mutex<Vec<String>>,
-    on_call: Notify,
-    release_gate: Option<Arc<Notify>>,
-    on_finish: Notify,
-}
-
-impl GatedScriptedCatalog {
-    fn new(
-        responses: HashMap<String, Result<Option<CreatorTrack>, SpotifyCatalogError>>,
-        release_gate: Option<Arc<Notify>>,
-    ) -> Self {
-        Self {
-            responses: Mutex::new(responses),
-            called_ids: Mutex::new(Vec::new()),
-            on_call: Notify::new(),
-            release_gate,
-            on_finish: Notify::new(),
-        }
-    }
-
-    fn called_ids(&self) -> Vec<String> {
-        self.called_ids.lock().unwrap().clone()
-    }
-}
-
-impl SpotifyCatalogPort for GatedScriptedCatalog {
-    fn search_tracks<'a>(&'a self, _query: &'a str) -> CatalogFuture<'a, Vec<CreatorTrack>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-
-    fn get_track<'a>(&'a self, id: &'a SpotifyTrackId) -> CatalogFuture<'a, Option<CreatorTrack>> {
-        let key = id.as_str().to_string();
-        Box::pin(async move {
-            self.called_ids.lock().unwrap().push(key.clone());
-            self.on_call.notify_waiters();
-            if let Some(gate) = &self.release_gate {
-                gate.notified().await;
-            }
-            let response = self
-                .responses
-                .lock()
-                .unwrap()
-                .get(&key)
-                .cloned()
-                .unwrap_or(Ok(None));
-            self.on_finish.notify_waiters();
-            response
-        })
-    }
-}
-
-async fn wait_until<F>(mut condition: F)
-where
-    F: FnMut() -> bool,
-{
-    for _ in 0..100 {
-        if condition() {
-            return;
-        }
-        tokio::time::sleep(StdDuration::from_millis(10)).await;
-    }
-    panic!("timed out waiting for background revalidation condition");
-}
-
 #[tokio::test]
 async fn get_calendar_returns_immediately_without_blocking_and_refreshes_stale_discovered_track_on_200()
  {
@@ -376,10 +308,7 @@ async fn get_calendar_returns_immediately_without_blocking_and_refreshes_stale_d
             cover_url: "https://i.scdn.co/image/updated-cover".to_string(),
         })),
     );
-    let catalog = Arc::new(GatedScriptedCatalog::new(
-        responses,
-        Some(Arc::clone(&gate)),
-    ));
+    let catalog = Arc::new(ScriptedCatalog::with_gate(responses, Arc::clone(&gate)));
 
     let use_case =
         GetCalendarByShareLink::new(repo.clone(), catalog.clone(), Arc::new(FixedClock { now }));
@@ -398,22 +327,20 @@ async fn get_calendar_returns_immediately_without_blocking_and_refreshes_stale_d
     ));
 
     // Wait for background task to invoke catalog.get_track, then release gate.
-    wait_until(|| !catalog.called_ids().is_empty()).await;
+    poll_until(|| async { (!catalog.called_ids().is_empty()).then_some(()) }).await;
     gate.notify_waiters();
 
     // Wait until repository reflects refreshed metadata.
     let share_link_vo = ShareLink::parse(share_link).unwrap();
-    for _ in 0..100 {
+    poll_until(|| async {
         let stored = repo
             .find_by_share_link(&share_link_vo)
             .await
             .unwrap()
             .unwrap();
-        if stored.days[0].track.title == "Updated Title" {
-            break;
-        }
-        tokio::time::sleep(StdDuration::from_millis(10)).await;
-    }
+        (stored.days[0].track.title == "Updated Title").then_some(())
+    })
+    .await;
 
     let refreshed_view = use_case
         .execute(share_link)
@@ -448,7 +375,7 @@ async fn get_calendar_marks_track_unavailable_on_404_while_retaining_cached_meta
         "UTC",
         vec![StoredCalendarDay {
             date: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
-            track: sample_track(track_id, "Removed Song", "Original Artist", true),
+            track: sample_track(track_id, "Removed Track", "Original Artist", true),
             discovered_at: Some(discovered_at),
             metadata_synced_at: stale_synced_at,
         }],
@@ -457,7 +384,7 @@ async fn get_calendar_marks_track_unavailable_on_404_while_retaining_cached_meta
     let repo = Arc::new(InMemoryCalendarRepository::with_calendars(vec![calendar]));
     let mut responses = HashMap::new();
     responses.insert(track_id.to_string(), Ok(None));
-    let catalog = Arc::new(GatedScriptedCatalog::new(responses, None));
+    let catalog = Arc::new(ScriptedCatalog::new(responses));
 
     let use_case =
         GetCalendarByShareLink::new(repo.clone(), catalog.clone(), Arc::new(FixedClock { now }));
@@ -472,25 +399,17 @@ async fn get_calendar_marks_track_unavailable_on_404_while_retaining_cached_meta
     ));
 
     let share_link_vo = ShareLink::parse(share_link).unwrap();
-    for _ in 0..100 {
+    let stored = poll_until(|| async {
         let stored = repo
             .find_by_share_link(&share_link_vo)
             .await
             .unwrap()
             .unwrap();
-        if !stored.days[0].track.is_available {
-            break;
-        }
-        tokio::time::sleep(StdDuration::from_millis(10)).await;
-    }
-
-    let stored = repo
-        .find_by_share_link(&share_link_vo)
-        .await
-        .unwrap()
-        .unwrap();
+        (!stored.days[0].track.is_available).then_some(stored)
+    })
+    .await;
     assert!(!stored.days[0].track.is_available);
-    assert_eq!(stored.days[0].track.title, "Removed Song");
+    assert_eq!(stored.days[0].track.title, "Removed Track");
     assert_eq!(stored.days[0].track.artist, "Original Artist");
     assert_eq!(
         stored.days[0].track.cover_url,
@@ -541,7 +460,7 @@ async fn get_calendar_preserves_cached_metadata_and_sync_time_on_transient_429_a
             "Spotify responded with status 503 Service Unavailable".to_string(),
         )),
     );
-    let catalog = Arc::new(GatedScriptedCatalog::new(responses, None));
+    let catalog = Arc::new(ScriptedCatalog::new(responses));
 
     let use_case =
         GetCalendarByShareLink::new(repo.clone(), catalog.clone(), Arc::new(FixedClock { now }));
@@ -551,7 +470,7 @@ async fn get_calendar_preserves_cached_metadata_and_sync_time_on_transient_429_a
         .await
         .expect("calendar should resolve");
 
-    wait_until(|| catalog.called_ids().len() == 2).await;
+    poll_until(|| async { (catalog.called_ids().len() == 2).then_some(()) }).await;
     tokio::time::sleep(StdDuration::from_millis(30)).await;
 
     let share_link_vo = ShareLink::parse(share_link).unwrap();

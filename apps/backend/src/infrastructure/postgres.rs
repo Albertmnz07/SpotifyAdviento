@@ -5,7 +5,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use crate::application::calendar::{CalendarRepository, CalendarRepositoryError};
+use crate::application::calendar::{
+    CalendarRepository, CalendarRepositoryError, TrackMetadataUpdate,
+};
 use crate::application::health::{HealthCheckError, HealthCheckPort};
 use crate::domain::calendar::{
     CalendarTimezone, CalendarTitle, ShareLink, SpotifyTrackId, StoredCalendar, StoredCalendarDay,
@@ -182,15 +184,13 @@ impl CalendarRepository for PostgresCalendarRepository {
     fn update_track_metadata(
         &self,
         spotify_track_id: &SpotifyTrackId,
-        title: &str,
-        artist: &str,
-        cover_url: &str,
+        metadata: TrackMetadataUpdate<'_>,
         synced_at: DateTime<Utc>,
     ) -> Pin<Box<dyn Future<Output = Result<(), CalendarRepositoryError>> + Send + '_>> {
         let track_id = spotify_track_id.as_str().to_string();
-        let title = title.to_string();
-        let artist = artist.to_string();
-        let cover_url = cover_url.to_string();
+        let title = metadata.title.to_string();
+        let artist = metadata.artist.to_string();
+        let cover_url = metadata.cover_url.to_string();
         Box::pin(async move {
             sqlx::query(
                 "UPDATE tracks \
