@@ -16,7 +16,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use common::{FixedClock, InMemoryCalendarRepository};
+use common::{EmptyCatalog, FixedClock, InMemoryCalendarRepository};
 use spotify_adviento::application::calendar::{CalendarRepository, GetCalendarByShareLink};
 use spotify_adviento::application::health::{CheckHealth, HealthCheckError, HealthCheckPort};
 use spotify_adviento::domain::calendar::{
@@ -25,6 +25,7 @@ use spotify_adviento::domain::calendar::{
 };
 use spotify_adviento::infrastructure::http::auth::CreatorAuthConfig;
 use spotify_adviento::infrastructure::http::build_router;
+use spotify_adviento::infrastructure::http::creator_tracks::CreatorTrackServices;
 
 struct FakeHealthCheck {
     healthy: bool,
@@ -68,7 +69,13 @@ fn build_test_router_with_auth(
             now: Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap(),
         }),
     ));
-    build_router(check_health, get_calendar, static_dir, auth_config)
+    build_router(
+        check_health,
+        get_calendar,
+        static_dir,
+        auth_config,
+        CreatorTrackServices::new(Arc::new(EmptyCatalog)),
+    )
 }
 
 fn build_test_router_with_calendar(
@@ -87,6 +94,7 @@ fn build_test_router_with_calendar(
         get_calendar,
         static_dir,
         CreatorAuthConfig::new(TEST_CREATOR_SECRET, false),
+        CreatorTrackServices::new(Arc::new(EmptyCatalog)),
     )
 }
 
@@ -760,10 +768,10 @@ async fn protected_creator_routes_require_valid_session_cookie() {
     assert_eq!(login_status, StatusCode::OK);
     let cookie_pair = extract_session_cookie_pair(&login_headers);
 
-    // Authenticated request passes the auth middleware (reaches 404 until #15 adds the route)
+    // Authenticated request passes the auth middleware (reaches 404 for routes not built yet)
     let auth_req = Request::builder()
         .method("GET")
-        .uri("/api/creator/tracks/search?q=test")
+        .uri("/api/creator/calendars")
         .header(header::COOKIE, cookie_pair)
         .body(Body::empty())
         .unwrap();
