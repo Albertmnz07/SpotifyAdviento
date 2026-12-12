@@ -8,8 +8,9 @@ import { createElement } from "./dom.js";
 import {
   INITIAL_PLAYBACK_SLICE,
   SpotifyEmbedManager,
+  UNAVAILABLE_TRACK_NOTICE,
   onPlaybackUpdate,
-  startPlayback,
+  resolveDiscoveredDayActivation,
   type PlaybackSlice,
   type PlaybackUpdateEvent,
 } from "./playback.js";
@@ -146,13 +147,16 @@ function populateCalendarDayElement(
     return;
   }
 
+  const { track } = calendarDay;
   dayEl.classList.add("state-discovered", "is-interactive");
+  if (!track.is_available) {
+    dayEl.classList.add("state-unavailable");
+  }
   if (isPlaying) {
     dayEl.classList.add("state-playing");
   }
   dayEl.setAttribute("aria-pressed", isPlaying ? "true" : "false");
 
-  const { track } = calendarDay;
   const trackRow = createElement("div", "track-mini");
   const coverImg = createElement("img", "cover-art");
   coverImg.src = track.cover_url;
@@ -251,9 +255,11 @@ function updateDrawerMetadata(drawer: MountedDrawer, discoveredDay: DiscoveredCa
   if (track.is_available) {
     drawer.unavailableEl.hidden = true;
     drawer.unavailableEl.textContent = "";
+    drawer.embedMountEl.hidden = false;
   } else {
     drawer.unavailableEl.hidden = false;
-    drawer.unavailableEl.textContent = "This Track is currently unavailable on Spotify.";
+    drawer.unavailableEl.textContent = UNAVAILABLE_TRACK_NOTICE;
+    drawer.embedMountEl.hidden = true;
   }
 }
 
@@ -391,7 +397,8 @@ function renderCalendar(
   };
 
   const openAndPlayDay = (discoveredDay: DiscoveredCalendarDay, weekIndex: number): void => {
-    setPlayback(startPlayback(discoveredDay.date));
+    const activation = resolveDiscoveredDayActivation(discoveredDay);
+    setPlayback(activation.playback);
     refreshDayElement(discoveredDay.date);
 
     const targetWeekWrap = weekWraps[weekIndex];
@@ -408,12 +415,17 @@ function renderCalendar(
     }
 
     updateDrawerMetadata(activeDrawer, discoveredDay);
-    embedManager.playInMount(
-      activeDrawer.embedMountEl,
-      weekIndex,
-      discoveredDay.track.spotify_uri,
-      handlePlaybackUpdate,
-    );
+    activeDrawer.embedMountEl.hidden = activation.hideEmbedMount;
+    if (activation.shouldPlayEmbed) {
+      embedManager.playInMount(
+        activeDrawer.embedMountEl,
+        weekIndex,
+        discoveredDay.track.spotify_uri,
+        handlePlaybackUpdate,
+      );
+    } else {
+      embedManager.stop();
+    }
   };
 
   const handleDayActivation = async (date: string, weekIndex: number): Promise<void> => {
