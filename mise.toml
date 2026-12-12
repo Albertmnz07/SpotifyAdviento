@@ -93,8 +93,23 @@ run = [
 ]
 
 [tasks."compose:check"]
-description = "Validate compose.yaml syntax without requiring a running Docker daemon"
-run = "docker compose config --quiet"
+description = "Validate compose.yaml and compose.prod.yaml syntax without requiring a running Docker daemon"
+run = [
+    "docker compose config --quiet",
+    "docker compose -f compose.prod.yaml config --quiet",
+]
+
+[tasks."prod:build"]
+description = "Build production container images"
+run = "docker compose -f compose.prod.yaml build"
+
+[tasks."prod:up"]
+description = "Start production stack and wait until healthy"
+run = "docker compose -f compose.prod.yaml up -d --wait"
+
+[tasks."prod:down"]
+description = "Stop production stack"
+run = "docker compose -f compose.prod.yaml down"
 
 [tasks.dev]
 description = "Ensure dev PostgreSQL is healthy and run backend + frontend in dev mode"

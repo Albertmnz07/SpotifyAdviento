@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.prod.example
 mise.local.toml
 .mise.local.toml
 
