@@ -3,10 +3,14 @@ use std::sync::Arc;
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
+use spotify_adviento::application::calendar::GetCalendarByShareLink;
 use spotify_adviento::application::health::CheckHealth;
+use spotify_adviento::infrastructure::clock::SystemClock;
 use spotify_adviento::infrastructure::config::AppConfig;
 use spotify_adviento::infrastructure::http::build_router;
-use spotify_adviento::infrastructure::postgres::PostgresHealthCheck;
+use spotify_adviento::infrastructure::postgres::{
+    PostgresCalendarRepository, PostgresHealthCheck, run_migrations,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -21,12 +25,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let config = AppConfig::from_env()?;
-    let pool = PgPoolOptions::new().connect_lazy(&config.database_url)?;
+    let pool = PgPoolOptions::new().connect(&config.database_url).await?;
+    run_migrations(&pool).await?;
 
-    let health_port = Arc::new(PostgresHealthCheck::new(pool));
+    let health_port = Arc::new(PostgresHealthCheck::new(pool.clone()));
     let check_health = Arc::new(CheckHealth::new(health_port));
 
-    let app = build_router(check_health, config.static_dir.clone());
+    let calendar_repo = Arc::new(PostgresCalendarRepository::new(pool));
+    let clock = Arc::new(SystemClock);
+    let get_calendar = Arc::new(GetCalendarByShareLink::new(calendar_repo, clock));
+
+    let app = build_router(check_health, get_calendar, config.static_dir.clone());
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
 
     tracing::info!(

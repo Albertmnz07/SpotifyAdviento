@@ -1,4 +1,5 @@
 import type { ApiError, HealthResponse } from "./contracts/api.js";
+import { renderVisitorCalendarView } from "./visitor-view.js";
 
 type AppRoute = { kind: "creator" } | { kind: "visitor"; shareLink: string } | { kind: "home" };
 
@@ -46,6 +47,11 @@ async function fetchHealthStatus(): Promise<string> {
 }
 
 function renderShell(container: HTMLElement, route: AppRoute): void {
+  if (route.kind === "visitor") {
+    renderVisitorCalendarView(container, route.shareLink);
+    return;
+  }
+
   const card = document.createElement("section");
   card.className = "shell-card";
 
@@ -58,17 +64,6 @@ function renderShell(container: HTMLElement, route: AppRoute): void {
         "p",
         "shell-description",
         "Curate a contiguous 1–31 day countdown and publish a Share Link.",
-      ),
-    );
-  } else if (route.kind === "visitor") {
-    document.title = "Calendar — Musical Advent Calendar";
-    card.append(
-      createElement("p", "shell-kicker", "Visitor Share Link"),
-      createElement("h1", "shell-title", "Musical Advent Calendar"),
-      createElement(
-        "p",
-        "shell-description",
-        `Opening calendar for share link ${route.shareLink}.`,
       ),
     );
   } else {
