@@ -59,7 +59,8 @@ dir = "apps/backend"
 run = "cargo run"
 
 [tasks."backend:test"]
-description = "Run backend tests"
+description = "Ensure dev PostgreSQL is healthy and run backend tests"
+depends = ["db:up"]
 dir = "apps/backend"
 run = "cargo test"
 
