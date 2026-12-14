@@ -684,6 +684,10 @@ function createCalendarDayElement(
   const topRow = createElement("div", "day-top");
   const leftMeta = createElement("div", "day-top-left");
   leftMeta.append(createElement("span", "day-num", String(item.day)));
+  const weekdayLabel = WEEKDAY_LABELS[item.weekday];
+  if (weekdayLabel) {
+    leftMeta.append(createElement("span", "day-weekday", weekdayLabel));
+  }
   if (showMonthTag) {
     leftMeta.append(
       createElement(
